@@ -44,6 +44,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
 }
 
 fn render_connections(frame: &mut Frame, app: &mut App, area: Rect) {
+    let area = centered_rect(72, 68, area);
     let block = Block::bordered()
         .title(" Connections ")
         .title_bottom(format!(" Project: {} ", app.project_path.display()));
@@ -624,25 +625,48 @@ fn render_file_picker(frame: &mut Frame, picker: &FilePickerState) {
     } else if picker.entries.is_empty() {
         lines.push(Line::from("<empty directory>"));
     } else {
-        lines.extend(picker.entries.iter().enumerate().map(|(index, entry)| {
-            let focused = index == picker.selected;
-            let marker = if focused { ">" } else { " " };
-            let suffix = if entry.is_dir { "/" } else { "" };
-            let style = if focused {
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD)
-            } else if entry.is_dir {
-                Style::default().fg(Color::Cyan)
-            } else {
-                Style::default()
-            };
-            Line::from(vec![
-                Span::styled(format!("{marker} "), Style::default().fg(Color::Cyan)),
-                Span::styled(format!("{}{suffix}", entry.name), style),
-            ])
-        }));
+        let reserved_rows = 5usize;
+        let visible_rows = area.height.saturating_sub(reserved_rows as u16).max(1) as usize;
+        let scroll_start = file_picker_scroll_start(picker.selected, visible_rows);
+        let scroll_end = (scroll_start + visible_rows).min(picker.entries.len());
+
+        lines.extend(
+            picker.entries[scroll_start..scroll_end]
+                .iter()
+                .enumerate()
+                .map(|(offset, entry)| {
+                    let index = scroll_start + offset;
+                    let focused = index == picker.selected;
+                    let marker = if focused { ">" } else { " " };
+                    let suffix = if entry.is_dir { "/" } else { "" };
+                    let style = if focused {
+                        Style::default()
+                            .fg(Color::Black)
+                            .bg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD)
+                    } else if entry.is_dir {
+                        Style::default().fg(Color::Cyan)
+                    } else {
+                        Style::default()
+                    };
+                    Line::from(vec![
+                        Span::styled(format!("{marker} "), Style::default().fg(Color::Cyan)),
+                        Span::styled(format!("{}{suffix}", entry.name), style),
+                    ])
+                }),
+        );
+
+        if picker.entries.len() > visible_rows {
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "Showing {}-{} of {}",
+                    scroll_start + 1,
+                    scroll_end,
+                    picker.entries.len()
+                ),
+                Style::default().fg(Color::DarkGray),
+            )));
+        }
     }
 
     lines.push(Line::from(""));
@@ -654,6 +678,14 @@ fn render_file_picker(frame: &mut Frame, picker: &FilePickerState) {
         .block(Block::bordered().title(" Select file "))
         .wrap(Wrap { trim: true });
     frame.render_widget(paragraph, area);
+}
+
+fn file_picker_scroll_start(selected: usize, visible_rows: usize) -> usize {
+    if visible_rows == 0 || selected < visible_rows {
+        0
+    } else {
+        selected + 1 - visible_rows
+    }
 }
 
 fn render_text_input_overlay(frame: &mut Frame, focus: FormFocus, value: &str) {
