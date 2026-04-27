@@ -1,6 +1,10 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::connections::Connection;
+use crate::{
+    connections::Connection,
+    connections::new_connection_id,
+    file_picker::{FilePickerAction, FilePickerState},
+};
 
 #[derive(Debug, Clone)]
 pub struct NewConnectionForm {
@@ -17,10 +21,13 @@ pub struct NewConnectionForm {
     pub connect_timeout_ms: String,
     pub sqlite_path: String,
     pub ssh_enabled: bool,
+    pub ssh_auth_kind: SshAuthKind,
     pub ssh_host: String,
     pub ssh_port: String,
     pub ssh_user: String,
+    pub ssh_password: String,
     pub ssh_private_key_path: String,
+    pub ssh_private_key_passphrase: String,
     pub local_forward_port: String,
 }
 
@@ -50,20 +57,31 @@ pub enum FormFocus {
     ConnectTimeoutMs,
     SqlitePath,
     SshEnabled,
+    SshAuthKind,
     SshHost,
     SshPort,
     SshUser,
+    SshPassword,
     SshPrivateKeyPath,
+    SshPrivateKeyPassphrase,
     LocalForwardPort,
     CancelButton,
     TestButton,
-    ConnectButton,
+    SaveButton,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FormOverlay {
     DbKindDropdown,
-    TextInput { focus: FormFocus, value: String },
+    SshAuthDropdown,
+    TextInput {
+        focus: FormFocus,
+        value: String,
+    },
+    FilePicker {
+        focus: FormFocus,
+        picker: FilePickerState,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,7 +89,7 @@ pub enum FormAction {
     None,
     Cancel,
     Test,
-    Connect,
+    Save,
 }
 
 pub const DB_KINDS: &[DbKind] = &[
@@ -80,6 +98,14 @@ pub const DB_KINDS: &[DbKind] = &[
     DbKind::MariaDb,
     DbKind::Sqlite,
 ];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SshAuthKind {
+    PrivateKey,
+    Password,
+}
+
+pub const SSH_AUTH_KINDS: &[SshAuthKind] = &[SshAuthKind::PrivateKey, SshAuthKind::Password];
 
 impl NewConnectionForm {
     pub fn new() -> Self {
@@ -97,10 +123,13 @@ impl NewConnectionForm {
             connect_timeout_ms: "5000".to_string(),
             sqlite_path: String::new(),
             ssh_enabled: false,
+            ssh_auth_kind: SshAuthKind::PrivateKey,
             ssh_host: String::new(),
             ssh_port: "22".to_string(),
             ssh_user: String::new(),
+            ssh_password: String::new(),
             ssh_private_key_path: String::new(),
+            ssh_private_key_passphrase: String::new(),
             local_forward_port: String::new(),
         }
     }
@@ -112,9 +141,7 @@ impl NewConnectionForm {
 
         match key.code {
             KeyCode::Esc => FormAction::Cancel,
-            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                FormAction::Connect
-            }
+            KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => FormAction::Save,
             KeyCode::Char('t') if key.modifiers.contains(KeyModifiers::CONTROL) => FormAction::Test,
             KeyCode::Tab => {
                 if key.modifiers.contains(KeyModifiers::SHIFT) {
@@ -159,6 +186,10 @@ impl NewConnectionForm {
                 self.overlay = Some(FormOverlay::DbKindDropdown);
                 FormAction::None
             }
+            KeyCode::Char(' ') if self.focus == FormFocus::SshAuthKind => {
+                self.overlay = Some(FormOverlay::SshAuthDropdown);
+                FormAction::None
+            }
             KeyCode::Char(' ') if self.focus == FormFocus::SshEnabled => {
                 self.ssh_enabled = !self.ssh_enabled;
                 FormAction::None
@@ -169,6 +200,7 @@ impl NewConnectionForm {
 
     pub fn to_connection(&self) -> Connection {
         Connection {
+            id: new_connection_id(),
             name: self.name.trim().to_string(),
             driver: Some(self.db_kind.config_value().to_string()),
             database: match self.db_kind {
@@ -182,10 +214,24 @@ impl NewConnectionForm {
             connect_timeout_ms: self.connect_timeout_ms.trim().parse().ok(),
             use_ssh: self.ssh_enabled,
             local_forward_port: self.local_forward_port.trim().parse().ok(),
+            ssh_auth: self
+                .ssh_enabled
+                .then(|| self.ssh_auth_kind.config_value().to_string()),
             ssh_host: empty_to_none(&self.ssh_host),
             ssh_port: self.ssh_port.trim().parse().ok(),
             ssh_user: empty_to_none(&self.ssh_user),
-            ssh_private_key_path: empty_to_none(&self.ssh_private_key_path),
+            ssh_password: match (self.ssh_enabled, self.ssh_auth_kind) {
+                (true, SshAuthKind::Password) => empty_to_none(&self.ssh_password),
+                _ => None,
+            },
+            ssh_private_key_path: match (self.ssh_enabled, self.ssh_auth_kind) {
+                (true, SshAuthKind::PrivateKey) => empty_to_none(&self.ssh_private_key_path),
+                _ => None,
+            },
+            ssh_private_key_passphrase: match (self.ssh_enabled, self.ssh_auth_kind) {
+                (true, SshAuthKind::PrivateKey) => empty_to_none(&self.ssh_private_key_passphrase),
+                _ => None,
+            },
         }
     }
 
@@ -200,6 +246,7 @@ impl NewConnectionForm {
 
         match overlay {
             FormOverlay::DbKindDropdown => self.handle_dropdown_key(key),
+            FormOverlay::SshAuthDropdown => self.handle_ssh_auth_dropdown_key(key),
             FormOverlay::TextInput { focus, mut value } => {
                 match key.code {
                     KeyCode::Esc => {}
@@ -216,6 +263,19 @@ impl NewConnectionForm {
                         self.overlay = Some(FormOverlay::TextInput { focus, value });
                     }
                     _ => self.overlay = Some(FormOverlay::TextInput { focus, value }),
+                }
+
+                FormAction::None
+            }
+            FormOverlay::FilePicker { focus, mut picker } => {
+                match picker.handle_key(key) {
+                    FilePickerAction::None => {
+                        self.overlay = Some(FormOverlay::FilePicker { focus, picker });
+                    }
+                    FilePickerAction::Cancel => {}
+                    FilePickerAction::Selected(path) => {
+                        self.set_field_value(focus, path.display().to_string());
+                    }
                 }
 
                 FormAction::None
@@ -241,6 +301,24 @@ impl NewConnectionForm {
         FormAction::None
     }
 
+    fn handle_ssh_auth_dropdown_key(&mut self, key: KeyEvent) -> FormAction {
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Enter => {}
+            KeyCode::Char('j') | KeyCode::Char('l') | KeyCode::Down | KeyCode::Right => {
+                self.select_next_ssh_auth_kind();
+                self.overlay = Some(FormOverlay::SshAuthDropdown);
+            }
+            KeyCode::Char('k') | KeyCode::Char('h') | KeyCode::Up | KeyCode::Left => {
+                self.select_previous_ssh_auth_kind();
+                self.overlay = Some(FormOverlay::SshAuthDropdown);
+            }
+            _ => self.overlay = Some(FormOverlay::SshAuthDropdown),
+        }
+
+        FormAction::None
+    }
+
     fn activate_focused(&mut self) -> FormAction {
         match self.focus {
             FormFocus::DbKind => {
@@ -251,9 +329,20 @@ impl NewConnectionForm {
                 self.ssh_enabled = !self.ssh_enabled;
                 FormAction::None
             }
+            FormFocus::SshAuthKind => {
+                self.overlay = Some(FormOverlay::SshAuthDropdown);
+                FormAction::None
+            }
+            focus @ (FormFocus::SshPrivateKeyPath | FormFocus::SqlitePath) => {
+                self.overlay = Some(FormOverlay::FilePicker {
+                    focus,
+                    picker: FilePickerState::new(self.field_value(focus)),
+                });
+                FormAction::None
+            }
             FormFocus::CancelButton => FormAction::Cancel,
             FormFocus::TestButton => FormAction::Test,
-            FormFocus::ConnectButton => FormAction::Connect,
+            FormFocus::SaveButton => FormAction::Save,
             focus if focus.is_text_input() => {
                 self.overlay = Some(FormOverlay::TextInput {
                     focus,
@@ -314,17 +403,24 @@ impl NewConnectionForm {
             }
             FormTab::Ssh => vec![
                 FormFocus::SshEnabled,
+                FormFocus::SshAuthKind,
                 FormFocus::SshHost,
                 FormFocus::SshPort,
                 FormFocus::SshUser,
-                FormFocus::SshPrivateKeyPath,
                 FormFocus::LocalForwardPort,
+                match self.ssh_auth_kind {
+                    SshAuthKind::PrivateKey => FormFocus::SshPrivateKeyPath,
+                    SshAuthKind::Password => FormFocus::SshPassword,
+                },
             ],
         };
+        if self.tab == FormTab::Ssh && self.ssh_auth_kind == SshAuthKind::PrivateKey {
+            focuses.push(FormFocus::SshPrivateKeyPassphrase);
+        }
         focuses.extend([
             FormFocus::CancelButton,
             FormFocus::TestButton,
-            FormFocus::ConnectButton,
+            FormFocus::SaveButton,
         ]);
         focuses
     }
@@ -346,6 +442,14 @@ impl NewConnectionForm {
         self.port = self.db_kind.default_port().to_string();
     }
 
+    fn select_next_ssh_auth_kind(&mut self) {
+        self.ssh_auth_kind = self.ssh_auth_kind_at_offset(1);
+    }
+
+    fn select_previous_ssh_auth_kind(&mut self) {
+        self.ssh_auth_kind = self.ssh_auth_kind_at_offset(-1);
+    }
+
     fn db_kind_at_offset(&self, offset: isize) -> DbKind {
         let current_index = DB_KINDS
             .iter()
@@ -353,6 +457,16 @@ impl NewConnectionForm {
             .unwrap_or(0) as isize;
         let next_index = (current_index + offset).rem_euclid(DB_KINDS.len() as isize) as usize;
         DB_KINDS[next_index]
+    }
+
+    fn ssh_auth_kind_at_offset(&self, offset: isize) -> SshAuthKind {
+        let current_index = SSH_AUTH_KINDS
+            .iter()
+            .position(|kind| *kind == self.ssh_auth_kind)
+            .unwrap_or(0) as isize;
+        let next_index =
+            (current_index + offset).rem_euclid(SSH_AUTH_KINDS.len() as isize) as usize;
+        SSH_AUTH_KINDS[next_index]
     }
 
     fn field_value(&self, focus: FormFocus) -> &str {
@@ -368,7 +482,9 @@ impl NewConnectionForm {
             FormFocus::SshHost => &self.ssh_host,
             FormFocus::SshPort => &self.ssh_port,
             FormFocus::SshUser => &self.ssh_user,
+            FormFocus::SshPassword => &self.ssh_password,
             FormFocus::SshPrivateKeyPath => &self.ssh_private_key_path,
+            FormFocus::SshPrivateKeyPassphrase => &self.ssh_private_key_passphrase,
             FormFocus::LocalForwardPort => &self.local_forward_port,
             _ => "",
         }
@@ -387,7 +503,9 @@ impl NewConnectionForm {
             FormFocus::SshHost => self.ssh_host = value,
             FormFocus::SshPort => self.ssh_port = value,
             FormFocus::SshUser => self.ssh_user = value,
+            FormFocus::SshPassword => self.ssh_password = value,
             FormFocus::SshPrivateKeyPath => self.ssh_private_key_path = value,
+            FormFocus::SshPrivateKeyPassphrase => self.ssh_private_key_passphrase = value,
             FormFocus::LocalForwardPort => self.local_forward_port = value,
             _ => {}
         }
@@ -422,6 +540,22 @@ impl DbKind {
     }
 }
 
+impl SshAuthKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PrivateKey => "Private key",
+            Self::Password => "Password",
+        }
+    }
+
+    pub fn config_value(self) -> &'static str {
+        match self {
+            Self::PrivateKey => "private_key",
+            Self::Password => "password",
+        }
+    }
+}
+
 impl FormFocus {
     pub fn label(self) -> &'static str {
         match self {
@@ -435,14 +569,17 @@ impl FormFocus {
             Self::ConnectTimeoutMs => "Connect timeout ms",
             Self::SqlitePath => "SQLite file path",
             Self::SshEnabled => "Use SSH",
+            Self::SshAuthKind => "SSH auth type",
             Self::SshHost => "SSH host",
             Self::SshPort => "SSH port",
             Self::SshUser => "SSH user",
+            Self::SshPassword => "SSH password",
             Self::SshPrivateKeyPath => "SSH private key",
+            Self::SshPrivateKeyPassphrase => "SSH key passphrase",
             Self::LocalForwardPort => "Local forward port",
             Self::CancelButton => "Cancel",
             Self::TestButton => "Test",
-            Self::ConnectButton => "Connect",
+            Self::SaveButton => "Save",
         }
     }
 
@@ -460,7 +597,9 @@ impl FormFocus {
                 | Self::SshHost
                 | Self::SshPort
                 | Self::SshUser
+                | Self::SshPassword
                 | Self::SshPrivateKeyPath
+                | Self::SshPrivateKeyPassphrase
                 | Self::LocalForwardPort
         )
     }

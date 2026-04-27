@@ -5,6 +5,7 @@ mod connection_form;
 mod connections;
 mod constants;
 mod error;
+mod file_picker;
 mod project;
 mod tui;
 

@@ -141,11 +141,11 @@ impl App {
                 ));
                 self.modal = Some(Modal::NewConnection(form.clone()));
             }
-            FormAction::Connect => self.create_connection_from_form(form),
+            FormAction::Save => self.save_connection_from_form(form),
         }
     }
 
-    fn create_connection_from_form(&mut self, form: &NewConnectionForm) {
+    fn save_connection_from_form(&mut self, form: &NewConnectionForm) {
         if form.name.trim().is_empty() {
             self.notify("connection name is required");
             self.modal = Some(Modal::NewConnection(form.clone()));
@@ -163,10 +163,8 @@ impl App {
 
         match save_connections(&self.project_path, &self.connections) {
             Ok(()) => {
-                self.view = View::Database {
-                    connection_name: connection.name.clone(),
-                };
-                self.notify(format!("connection `{}` saved and opened", connection.name));
+                self.view = View::Connections;
+                self.notify(format!("connection `{}` saved", connection.name));
             }
             Err(error) => {
                 self.connections.pop();

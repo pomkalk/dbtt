@@ -9,8 +9,11 @@ use ratatui::{
 use crate::{
     app::{App, Modal, View},
     bindings::{CONNECTIONS_BINDINGS, DATABASE_BINDINGS, MODAL_BINDINGS, NEW_CONNECTION_BINDINGS},
-    connection_form::{DB_KINDS, FormFocus, FormOverlay, FormTab, NewConnectionForm},
+    connection_form::{
+        DB_KINDS, FormFocus, FormOverlay, FormTab, NewConnectionForm, SSH_AUTH_KINDS, SshAuthKind,
+    },
     connections::Connection,
+    file_picker::FilePickerState,
 };
 
 pub fn render(frame: &mut Frame, app: &mut App) {
@@ -272,11 +275,16 @@ fn connection_form_lines(form: &NewConnectionForm) -> Vec<Line<'static>> {
 }
 
 fn ssh_form_lines(form: &NewConnectionForm) -> Vec<Line<'static>> {
-    vec![
+    let mut lines = vec![
         field_line(
             FormFocus::SshEnabled.label(),
             if form.ssh_enabled { "[x]" } else { "[ ]" },
             form.focus == FormFocus::SshEnabled,
+        ),
+        field_line(
+            FormFocus::SshAuthKind.label(),
+            format!("{} ▼", form.ssh_auth_kind.label()),
+            form.focus == FormFocus::SshAuthKind,
         ),
         field_line(
             FormFocus::SshHost.label(),
@@ -294,16 +302,34 @@ fn ssh_form_lines(form: &NewConnectionForm) -> Vec<Line<'static>> {
             form.focus == FormFocus::SshUser,
         ),
         field_line(
-            FormFocus::SshPrivateKeyPath.label(),
-            value_or_placeholder(&form.ssh_private_key_path, "~/.ssh/id_rsa"),
-            form.focus == FormFocus::SshPrivateKeyPath,
-        ),
-        field_line(
             FormFocus::LocalForwardPort.label(),
             value_or_placeholder(&form.local_forward_port, "3307"),
             form.focus == FormFocus::LocalForwardPort,
         ),
-    ]
+    ];
+
+    match form.ssh_auth_kind {
+        SshAuthKind::PrivateKey => lines.push(field_line(
+            FormFocus::SshPrivateKeyPath.label(),
+            value_or_placeholder(&form.ssh_private_key_path, "~/.ssh/id_rsa"),
+            form.focus == FormFocus::SshPrivateKeyPath,
+        )),
+        SshAuthKind::Password => lines.push(field_line(
+            FormFocus::SshPassword.label(),
+            masked_value(&form.ssh_password),
+            form.focus == FormFocus::SshPassword,
+        )),
+    }
+
+    if form.ssh_auth_kind == SshAuthKind::PrivateKey {
+        lines.push(field_line(
+            FormFocus::SshPrivateKeyPassphrase.label(),
+            masked_value(&form.ssh_private_key_passphrase),
+            form.focus == FormFocus::SshPrivateKeyPassphrase,
+        ));
+    }
+
+    lines
 }
 
 fn render_form_buttons(frame: &mut Frame, form: &NewConnectionForm, area: Rect) {
@@ -312,7 +338,7 @@ fn render_form_buttons(frame: &mut Frame, form: &NewConnectionForm, area: Rect) 
         Span::raw("  "),
         button_span("Test Ctrl+T", form.focus == FormFocus::TestButton),
         Span::raw("  "),
-        button_span("Connect Ctrl+C", form.focus == FormFocus::ConnectButton),
+        button_span("Save Ctrl+S", form.focus == FormFocus::SaveButton),
     ]);
     frame.render_widget(Paragraph::new(line).alignment(Alignment::Center), area);
 }
@@ -338,7 +364,9 @@ fn render_connection_form_overlay(
 ) {
     match overlay {
         FormOverlay::DbKindDropdown => render_db_kind_dropdown(frame, form),
+        FormOverlay::SshAuthDropdown => render_ssh_auth_dropdown(frame, form),
         FormOverlay::TextInput { focus, value } => render_text_input_overlay(frame, *focus, value),
+        FormOverlay::FilePicker { picker, .. } => render_file_picker(frame, picker),
     }
 }
 
@@ -376,11 +404,97 @@ fn render_db_kind_dropdown(frame: &mut Frame, form: &NewConnectionForm) {
     frame.render_widget(paragraph, area);
 }
 
+fn render_ssh_auth_dropdown(frame: &mut Frame, form: &NewConnectionForm) {
+    let area = centered_rect(34, 22, frame.area());
+    frame.render_widget(Clear, area);
+
+    let lines = SSH_AUTH_KINDS
+        .iter()
+        .map(|kind| {
+            let selected = *kind == form.ssh_auth_kind;
+            Line::from(vec![
+                Span::styled(
+                    if selected { "> " } else { "  " },
+                    Style::default().fg(Color::Cyan),
+                ),
+                Span::styled(
+                    kind.label(),
+                    if selected {
+                        Style::default()
+                            .fg(Color::Black)
+                            .bg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default()
+                    },
+                ),
+            ])
+        })
+        .collect::<Vec<_>>();
+
+    let paragraph = Paragraph::new(lines)
+        .block(Block::bordered().title(" Select SSH auth "))
+        .wrap(Wrap { trim: true });
+    frame.render_widget(paragraph, area);
+}
+
+fn render_file_picker(frame: &mut Frame, picker: &FilePickerState) {
+    let area = centered_rect(72, 70, frame.area());
+    frame.render_widget(Clear, area);
+
+    let mut lines = vec![
+        Line::from(format!("Directory: {}", picker.current_dir.display())),
+        Line::from(""),
+    ];
+
+    if let Some(error) = &picker.error {
+        lines.push(Line::from(Span::styled(
+            error.clone(),
+            Style::default().fg(Color::Red),
+        )));
+    } else if picker.entries.is_empty() {
+        lines.push(Line::from("<empty directory>"));
+    } else {
+        lines.extend(picker.entries.iter().enumerate().map(|(index, entry)| {
+            let focused = index == picker.selected;
+            let marker = if focused { ">" } else { " " };
+            let suffix = if entry.is_dir { "/" } else { "" };
+            let style = if focused {
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD)
+            } else if entry.is_dir {
+                Style::default().fg(Color::Cyan)
+            } else {
+                Style::default()
+            };
+            Line::from(vec![
+                Span::styled(format!("{marker} "), Style::default().fg(Color::Cyan)),
+                Span::styled(format!("{}{suffix}", entry.name), style),
+            ])
+        }));
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(
+        "j/k: move | h: parent | l/Enter: open or select file | Esc: cancel",
+    ));
+
+    let paragraph = Paragraph::new(lines)
+        .block(Block::bordered().title(" Select file "))
+        .wrap(Wrap { trim: true });
+    frame.render_widget(paragraph, area);
+}
+
 fn render_text_input_overlay(frame: &mut Frame, focus: FormFocus, value: &str) {
     let area = centered_rect(56, 22, frame.area());
     frame.render_widget(Clear, area);
 
-    let value = if focus == FormFocus::Password {
+    let value = if matches!(
+        focus,
+        FormFocus::Password | FormFocus::SshPassword | FormFocus::SshPrivateKeyPassphrase
+    ) {
         masked_value(value)
     } else {
         value.to_string()

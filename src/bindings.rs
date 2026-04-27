@@ -101,19 +101,23 @@ pub const NEW_CONNECTION_BINDINGS: &[Binding] = &[
     },
     Binding {
         keys: "Enter",
-        description: "edit field, open dropdown, or activate button",
+        description: "edit field, open dropdown, open file picker, or activate button",
     },
     Binding {
         keys: "Space",
         description: "open dropdown or toggle SSH",
     },
     Binding {
-        keys: "Ctrl+C",
-        description: "create connection",
+        keys: "Ctrl+S",
+        description: "save connection",
     },
     Binding {
         keys: "Ctrl+T",
         description: "test connection",
+    },
+    Binding {
+        keys: "arrows",
+        description: "also navigate dropdowns and file picker",
     },
     Binding {
         keys: "Esc",

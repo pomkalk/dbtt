@@ -6,6 +6,7 @@ use crate::{constants::CONNECTIONS_FILE_NAME, error::AppError};
 
 #[derive(Debug, Clone)]
 pub struct Connection {
+    pub id: String,
     pub name: String,
     pub driver: Option<String>,
     pub database: Option<String>,
@@ -16,10 +17,13 @@ pub struct Connection {
     pub connect_timeout_ms: Option<u64>,
     pub use_ssh: bool,
     pub local_forward_port: Option<u16>,
+    pub ssh_auth: Option<String>,
     pub ssh_host: Option<String>,
     pub ssh_port: Option<u16>,
     pub ssh_user: Option<String>,
+    pub ssh_password: Option<String>,
     pub ssh_private_key_path: Option<String>,
+    pub ssh_private_key_passphrase: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -30,6 +34,8 @@ struct ConnectionsFile {
 
 #[derive(Debug, Deserialize, Serialize)]
 struct ConnectionConfig {
+    #[serde(default = "new_connection_id")]
+    id: String,
     name: String,
     #[serde(default)]
     driver: Option<String>,
@@ -50,13 +56,19 @@ struct ConnectionConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     local_forward_port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    ssh_auth: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     ssh_host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ssh_port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ssh_user: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    ssh_password: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     ssh_private_key_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ssh_private_key_passphrase: Option<String>,
 }
 
 pub fn load_connections(project_path: &Path) -> Result<Vec<Connection>, AppError> {
@@ -94,6 +106,7 @@ pub fn save_connections(project_path: &Path, connections: &[Connection]) -> Resu
 impl From<ConnectionConfig> for Connection {
     fn from(config: ConnectionConfig) -> Self {
         Self {
+            id: config.id,
             name: config.name,
             driver: config.driver,
             database: config.database,
@@ -104,10 +117,13 @@ impl From<ConnectionConfig> for Connection {
             connect_timeout_ms: config.connect_timeout_ms,
             use_ssh: config.use_ssh,
             local_forward_port: config.local_forward_port,
+            ssh_auth: config.ssh_auth,
             ssh_host: config.ssh_host,
             ssh_port: config.ssh_port,
             ssh_user: config.ssh_user,
+            ssh_password: config.ssh_password,
             ssh_private_key_path: config.ssh_private_key_path,
+            ssh_private_key_passphrase: config.ssh_private_key_passphrase,
         }
     }
 }
@@ -115,6 +131,7 @@ impl From<ConnectionConfig> for Connection {
 impl From<Connection> for ConnectionConfig {
     fn from(connection: Connection) -> Self {
         Self {
+            id: connection.id,
             name: connection.name,
             driver: connection.driver,
             database: connection.database,
@@ -125,14 +142,21 @@ impl From<Connection> for ConnectionConfig {
             connect_timeout_ms: connection.connect_timeout_ms,
             use_ssh: connection.use_ssh,
             local_forward_port: connection.local_forward_port,
+            ssh_auth: connection.ssh_auth,
             ssh_host: connection.ssh_host,
             ssh_port: connection.ssh_port,
             ssh_user: connection.ssh_user,
+            ssh_password: connection.ssh_password,
             ssh_private_key_path: connection.ssh_private_key_path,
+            ssh_private_key_passphrase: connection.ssh_private_key_passphrase,
         }
     }
 }
 
 fn is_false(value: &bool) -> bool {
     !value
+}
+
+pub fn new_connection_id() -> String {
+    uuid::Uuid::new_v4().to_string()
 }

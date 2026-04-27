@@ -14,3 +14,4 @@ sqlx = { version = "0.8.6", features = ["runtime-tokio-rustls", "postgres", "mys
 thiserror = "2.0.18"
 tokio = { version = "1.52.1", features = ["full"] }
 toml = "1.1.2"
+uuid = { version = "1.23.1", features = ["v4"] }
