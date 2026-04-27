@@ -113,6 +113,13 @@ pub enum ConnectionColor {
     Magenta,
     Red,
     White,
+    BgCyan,
+    BgBlue,
+    BgGreen,
+    BgYellow,
+    BgMagenta,
+    BgRed,
+    BgWhite,
 }
 
 pub const CONNECTION_COLORS: &[ConnectionColor] = &[
@@ -123,6 +130,13 @@ pub const CONNECTION_COLORS: &[ConnectionColor] = &[
     ConnectionColor::Magenta,
     ConnectionColor::Red,
     ConnectionColor::White,
+    ConnectionColor::BgCyan,
+    ConnectionColor::BgBlue,
+    ConnectionColor::BgGreen,
+    ConnectionColor::BgYellow,
+    ConnectionColor::BgMagenta,
+    ConnectionColor::BgRed,
+    ConnectionColor::BgWhite,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -774,13 +788,13 @@ impl SshAuthKind {
 impl ConnectionColor {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Cyan => "Cyan",
-            Self::Blue => "Blue",
-            Self::Green => "Green",
-            Self::Yellow => "Yellow",
-            Self::Magenta => "Magenta",
-            Self::Red => "Red",
-            Self::White => "White",
+            Self::Cyan | Self::BgCyan => "Cyan",
+            Self::Blue | Self::BgBlue => "Blue",
+            Self::Green | Self::BgGreen => "Green",
+            Self::Yellow | Self::BgYellow => "Yellow",
+            Self::Magenta | Self::BgMagenta => "Magenta",
+            Self::Red | Self::BgRed => "Red",
+            Self::White | Self::BgWhite => "White",
         }
     }
 
@@ -793,7 +807,27 @@ impl ConnectionColor {
             Self::Magenta => "magenta",
             Self::Red => "red",
             Self::White => "white",
+            Self::BgCyan => "bg_cyan",
+            Self::BgBlue => "bg_blue",
+            Self::BgGreen => "bg_green",
+            Self::BgYellow => "bg_yellow",
+            Self::BgMagenta => "bg_magenta",
+            Self::BgRed => "bg_red",
+            Self::BgWhite => "bg_white",
         }
+    }
+
+    pub fn is_background(self) -> bool {
+        matches!(
+            self,
+            Self::BgCyan
+                | Self::BgBlue
+                | Self::BgGreen
+                | Self::BgYellow
+                | Self::BgMagenta
+                | Self::BgRed
+                | Self::BgWhite
+        )
     }
 
     fn from_config_value(value: &str) -> Self {
@@ -804,6 +838,13 @@ impl ConnectionColor {
             "magenta" => Self::Magenta,
             "red" => Self::Red,
             "white" => Self::White,
+            "bg_blue" => Self::BgBlue,
+            "bg_green" => Self::BgGreen,
+            "bg_yellow" => Self::BgYellow,
+            "bg_magenta" => Self::BgMagenta,
+            "bg_red" => Self::BgRed,
+            "bg_white" => Self::BgWhite,
+            "bg_cyan" => Self::BgCyan,
             "cyan" => Self::Cyan,
             _ => Self::Cyan,
         }

@@ -98,16 +98,20 @@ fn connection_item(connection: &Connection) -> ListItem<'static> {
         format!(" ({})", details.join(", "))
     };
 
+    let color = connection_color(&connection.color);
+    let color_marker = if connection_color_is_background(&connection.color) {
+        "■"
+    } else {
+        "●"
+    };
+
     ListItem::new(Line::from(vec![
         Span::styled(
             connection.name.clone(),
-            Style::default().add_modifier(Modifier::BOLD),
+            connection_name_style(&connection.color).add_modifier(Modifier::BOLD),
         ),
         Span::raw(" "),
-        Span::styled(
-            "●",
-            Style::default().fg(connection_color(&connection.color)),
-        ),
+        Span::styled(color_marker, Style::default().fg(color)),
         Span::raw(suffix),
     ]))
 }
@@ -301,9 +305,7 @@ fn render_database(frame: &mut Frame, _app: &App, area: Rect, state: &DatabaseVi
             ),
             Span::styled(
                 state.connection.name.clone(),
-                Style::default()
-                    .fg(connection_color(&state.connection.color))
-                    .add_modifier(Modifier::BOLD),
+                active_connection_name_style(&state.connection.color).add_modifier(Modifier::BOLD),
             ),
             Span::styled("  •  ", Style::default().fg(Color::DarkGray)),
             Span::styled(driver, Style::default().fg(Color::Yellow)),
@@ -641,9 +643,11 @@ fn connection_form_lines(form: &NewConnectionForm) -> Vec<Line<'static>> {
         form.focus == FormFocus::Name,
     ));
 
-    lines.push(field_line(
+    lines.push(color_field_line(
         FormFocus::Color.label(),
-        format!("● {} ▼", form.color.label()),
+        form.color.label(),
+        form.color.config_value(),
+        form.color.is_background(),
         form.focus == FormFocus::Color,
     ));
 
@@ -837,20 +841,24 @@ fn render_color_dropdown(frame: &mut Frame, form: &NewConnectionForm) {
         .iter()
         .map(|color| {
             let selected = *color == form.color;
-            let style = if selected {
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(connection_color(color.config_value()))
-                    .add_modifier(Modifier::BOLD)
+            let color_value = connection_color(color.config_value());
+            let preview_style = if color.is_background() {
+                Style::default().fg(Color::White).bg(color_value)
             } else {
-                Style::default().fg(connection_color(color.config_value()))
+                Style::default().fg(color_value)
             };
+            let preview_style = if selected {
+                preview_style.add_modifier(Modifier::BOLD)
+            } else {
+                preview_style
+            };
+            let marker = if color.is_background() { "■" } else { "●" };
             Line::from(vec![
                 Span::styled(
                     if selected { "> " } else { "  " },
                     Style::default().fg(Color::Cyan),
                 ),
-                Span::styled(format!("● {}", color.label()), style),
+                Span::styled(format!("{marker} {} ", color.label()), preview_style),
             ])
         })
         .collect::<Vec<_>>();
@@ -1070,7 +1078,7 @@ fn render_text_input_overlay(frame: &mut Frame, focus: FormFocus, value: &str, c
 }
 
 fn field_line(label: impl Into<String>, value: impl Into<String>, focused: bool) -> Line<'static> {
-    let marker = if focused { ">" } else { " " };
+    let focus_marker = if focused { ">" } else { " " };
     let style = if focused {
         Style::default()
             .fg(Color::Cyan)
@@ -1080,8 +1088,41 @@ fn field_line(label: impl Into<String>, value: impl Into<String>, focused: bool)
     };
 
     Line::from(vec![
-        Span::styled(format!("{marker} {:<22}", label.into()), style),
+        Span::styled(format!("{focus_marker} {:<22}", label.into()), style),
         Span::raw(value.into()),
+    ])
+}
+
+fn color_field_line(
+    label: impl Into<String>,
+    value: impl Into<String>,
+    color: &str,
+    is_background: bool,
+    focused: bool,
+) -> Line<'static> {
+    let focus_marker = if focused { ">" } else { " " };
+    let label_style = if focused {
+        Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+    };
+
+    let color_marker = if is_background { "■" } else { "●" };
+    let preview_style = if is_background {
+        Style::default()
+            .fg(Color::White)
+            .bg(connection_color(color))
+    } else {
+        Style::default().fg(connection_color(color))
+    }
+    .add_modifier(Modifier::BOLD);
+
+    Line::from(vec![
+        Span::styled(format!("{focus_marker} {:<22}", label.into()), label_style),
+        Span::styled(format!("{color_marker} {} ", value.into()), preview_style),
+        Span::raw(" ▼"),
     ])
 }
 
@@ -1182,7 +1223,7 @@ fn notification_kind_color(kind: NotificationKind) -> Color {
 }
 
 fn connection_color(color: &str) -> Color {
-    match color {
+    match color.strip_prefix("bg_").unwrap_or(color) {
         "blue" => Color::Blue,
         "green" => Color::Green,
         "yellow" => Color::Yellow,
@@ -1192,6 +1233,24 @@ fn connection_color(color: &str) -> Color {
         "cyan" => Color::Cyan,
         _ => Color::Cyan,
     }
+}
+
+fn connection_color_is_background(color: &str) -> bool {
+    color.starts_with("bg_")
+}
+
+fn connection_name_style(color: &str) -> Style {
+    if connection_color_is_background(color) {
+        Style::default()
+            .fg(Color::White)
+            .bg(connection_color(color))
+    } else {
+        Style::default().fg(connection_color(color))
+    }
+}
+
+fn active_connection_name_style(color: &str) -> Style {
+    connection_name_style(color)
 }
 
 fn render_help(frame: &mut Frame, app: &App) {
