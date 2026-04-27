@@ -123,7 +123,7 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
         View::Connections => {
             "j/k: select | c/Enter: connect | n: new | e: edit | i: info | d: delete | h: help | Q: quit"
         }
-        View::Database { .. } => "Esc: connections | h: help | Q: quit",
+        View::Database { .. } => "Esc/q: connections | h: help | Q: quit",
     };
 
     let status = app
@@ -237,7 +237,12 @@ fn render_new_connection_modal(frame: &mut Frame, form: &NewConnectionForm) {
     let area = centered_rect(76, 84, frame.area());
     frame.render_widget(Clear, area);
 
-    let block = Block::bordered().title(" New connection ");
+    let title = if form.is_editing() {
+        " Edit connection "
+    } else {
+        " New connection "
+    };
+    let block = Block::bordered().title(title);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 

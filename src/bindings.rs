@@ -59,7 +59,7 @@ pub const CONNECTIONS_BINDINGS: &[Binding] = &[
 
 pub const DATABASE_BINDINGS: &[Binding] = &[
     Binding {
-        keys: "Esc",
+        keys: "Esc/q",
         description: "back to connections",
     },
     Binding {

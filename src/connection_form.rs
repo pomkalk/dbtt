@@ -8,6 +8,7 @@ use crate::{
 
 #[derive(Debug, Clone)]
 pub struct NewConnectionForm {
+    pub connection_id: Option<String>,
     pub db_kind: DbKind,
     pub overlay: Option<FormOverlay>,
     pub tab: FormTab,
@@ -110,6 +111,7 @@ pub const SSH_AUTH_KINDS: &[SshAuthKind] = &[SshAuthKind::PrivateKey, SshAuthKin
 impl NewConnectionForm {
     pub fn new() -> Self {
         Self {
+            connection_id: None,
             db_kind: DbKind::Postgres,
             overlay: None,
             tab: FormTab::Connection,
@@ -132,6 +134,60 @@ impl NewConnectionForm {
             ssh_private_key_passphrase: String::new(),
             local_forward_port: String::new(),
         }
+    }
+
+    pub fn from_connection(connection: &Connection) -> Self {
+        let db_kind = DbKind::from_config_value(connection.driver.as_deref());
+        let ssh_auth_kind = SshAuthKind::from_config_value(connection.ssh_auth.as_deref());
+
+        Self {
+            connection_id: Some(connection.id.clone()),
+            db_kind,
+            overlay: None,
+            tab: FormTab::Connection,
+            focus: FormFocus::DbKind,
+            name: connection.name.clone(),
+            host: connection
+                .host
+                .clone()
+                .unwrap_or_else(|| "localhost".to_string()),
+            port: connection
+                .port
+                .unwrap_or_else(|| db_kind.default_port())
+                .to_string(),
+            database: if db_kind == DbKind::Sqlite {
+                String::new()
+            } else {
+                connection.database.clone().unwrap_or_default()
+            },
+            user: connection.user.clone().unwrap_or_default(),
+            password: connection.password.clone().unwrap_or_default(),
+            connect_timeout_ms: connection.connect_timeout_ms.unwrap_or(5000).to_string(),
+            sqlite_path: if db_kind == DbKind::Sqlite {
+                connection.database.clone().unwrap_or_default()
+            } else {
+                String::new()
+            },
+            ssh_enabled: connection.use_ssh,
+            ssh_auth_kind,
+            ssh_host: connection.ssh_host.clone().unwrap_or_default(),
+            ssh_port: connection.ssh_port.unwrap_or(22).to_string(),
+            ssh_user: connection.ssh_user.clone().unwrap_or_default(),
+            ssh_password: connection.ssh_password.clone().unwrap_or_default(),
+            ssh_private_key_path: connection.ssh_private_key_path.clone().unwrap_or_default(),
+            ssh_private_key_passphrase: connection
+                .ssh_private_key_passphrase
+                .clone()
+                .unwrap_or_default(),
+            local_forward_port: connection
+                .local_forward_port
+                .map(|port| port.to_string())
+                .unwrap_or_default(),
+        }
+    }
+
+    pub fn is_editing(&self) -> bool {
+        self.connection_id.is_some()
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> FormAction {
@@ -200,7 +256,7 @@ impl NewConnectionForm {
 
     pub fn to_connection(&self) -> Connection {
         Connection {
-            id: new_connection_id(),
+            id: self.connection_id.clone().unwrap_or_else(new_connection_id),
             name: self.name.trim().to_string(),
             driver: Some(self.db_kind.config_value().to_string()),
             database: match self.db_kind {
@@ -531,6 +587,16 @@ impl DbKind {
         }
     }
 
+    fn from_config_value(value: Option<&str>) -> Self {
+        match value {
+            Some("mysql") => Self::MySql,
+            Some("mariadb") => Self::MariaDb,
+            Some("sqlite") => Self::Sqlite,
+            Some("postgres" | "postgresql") | None => Self::Postgres,
+            Some(_) => Self::Postgres,
+        }
+    }
+
     fn default_port(self) -> u16 {
         match self {
             Self::Postgres => 5432,
@@ -552,6 +618,14 @@ impl SshAuthKind {
         match self {
             Self::PrivateKey => "private_key",
             Self::Password => "password",
+        }
+    }
+
+    fn from_config_value(value: Option<&str>) -> Self {
+        match value {
+            Some("password") => Self::Password,
+            Some("private_key") | None => Self::PrivateKey,
+            Some(_) => Self::PrivateKey,
         }
     }
 }

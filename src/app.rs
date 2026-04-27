@@ -87,13 +87,7 @@ impl App {
             Action::NewConnection => {
                 self.modal = Some(Modal::NewConnection(NewConnectionForm::new()))
             }
-            Action::EditConnection => {
-                let message = self
-                    .selected_connection_name()
-                    .map(|name| format!("edit connection `{name}` is not implemented yet"))
-                    .unwrap_or_else(|| "no connection selected to edit".to_string());
-                self.notify(message);
-            }
+            Action::EditConnection => self.edit_selected_connection(),
             Action::ShowInfo => self.show_selected_connection_info(),
             Action::Connect => self.open_selected_connection(),
             Action::ToggleHelp => self.show_help = true,
@@ -104,7 +98,7 @@ impl App {
 
     fn handle_database_key(&mut self, key: KeyEvent) {
         match key.code {
-            KeyCode::Esc => self.view = View::Connections,
+            KeyCode::Esc | KeyCode::Char('q') => self.view = View::Connections,
             KeyCode::Char('h') => self.show_help = true,
             KeyCode::Char('Q') => self.should_quit = true,
             _ => self.notify("database view actions are not implemented yet"),
@@ -185,13 +179,17 @@ impl App {
         }
 
         let connection = form.to_connection();
-        self.connections.push(connection.clone());
-        if self.connection_list_state.selected().is_none() {
-            self.connection_list_state.select(Some(0));
+        if form.is_editing() {
+            self.update_connection_from_form(form, connection);
         } else {
-            self.connection_list_state
-                .select(Some(self.connections.len() - 1));
+            self.create_connection_from_form(form, connection);
         }
+    }
+
+    fn create_connection_from_form(&mut self, form: &NewConnectionForm, connection: Connection) {
+        self.connections.push(connection.clone());
+        self.connection_list_state
+            .select(Some(self.connections.len() - 1));
 
         match save_connections(&self.project_path, &self.connections) {
             Ok(()) => {
@@ -200,7 +198,32 @@ impl App {
             }
             Err(error) => {
                 self.connections.pop();
+                self.normalize_connection_selection();
                 self.notify(format!("failed to save connection: {error}"));
+                self.modal = Some(Modal::NewConnection(form.clone()));
+            }
+        }
+    }
+
+    fn update_connection_from_form(&mut self, form: &NewConnectionForm, connection: Connection) {
+        let Some(index) = self
+            .connections
+            .iter()
+            .position(|existing| existing.id == connection.id)
+        else {
+            self.notify("connection was not found for editing");
+            self.modal = Some(Modal::NewConnection(form.clone()));
+            return;
+        };
+
+        let previous = std::mem::replace(&mut self.connections[index], connection.clone());
+        self.connection_list_state.select(Some(index));
+
+        match save_connections(&self.project_path, &self.connections) {
+            Ok(()) => self.notify(format!("connection `{}` updated", connection.name)),
+            Err(error) => {
+                self.connections[index] = previous;
+                self.notify(format!("failed to update connection: {error}"));
                 self.modal = Some(Modal::NewConnection(form.clone()));
             }
         }
@@ -257,6 +280,17 @@ impl App {
                 });
             }
             None => self.notify("no connection selected to delete"),
+        }
+    }
+
+    fn edit_selected_connection(&mut self) {
+        match self.selected_connection() {
+            Some(connection) => {
+                self.modal = Some(Modal::NewConnection(NewConnectionForm::from_connection(
+                    connection,
+                )));
+            }
+            None => self.notify("no connection selected to edit"),
         }
     }
 
