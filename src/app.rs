@@ -10,8 +10,9 @@ use crate::{
     connections::{Connection, load_connections, save_connections},
     database_view::{
         CellEditForm, DatabaseFocus, DatabaseRow, DatabaseViewState, DatabaseVisibilityForm,
-        LeftTab, PendingTableEdit, PendingTableEditsForm, SelectedEntity, TableColumnsForm,
-        TablePropertiesTab, TableQueryFocus, TableQueryForm, WorkspaceTab,
+        LeftTab, PendingTableChange, PendingTableDelete, PendingTableEdit, PendingTableEditsForm,
+        SelectedEntity, TableColumnsForm, TablePropertiesTab, TableQueryFocus, TableQueryForm,
+        WorkspaceTab,
     },
     db::{
         TableColumn, TableData, execute_queries, list_databases, list_entities, table_count,
@@ -325,7 +326,7 @@ impl App {
                     && state.focus == DatabaseFocus::WorkspaceBody
                     && state.workspace_tab == WorkspaceTab::Data =>
             {
-                self.move_data_cursor_half_page(&mut state, true);
+                self.mark_selected_row_for_deletion(&mut state);
                 self.view = View::Database(state);
             }
             KeyCode::Char('u')
@@ -1060,10 +1061,10 @@ impl App {
             KeyCode::Char('d') => {
                 form.remove_selected();
                 if let View::Database(state) = &mut self.view {
-                    state.pending_edits = form.edits.clone();
+                    apply_pending_table_changes(state, &form.changes);
                 }
-                if form.edits.is_empty() {
-                    self.notify("all pending edits removed");
+                if form.changes.is_empty() {
+                    self.notify("all pending changes removed");
                 } else {
                     self.modal = Some(Modal::PendingTableEdits(form.clone()));
                 }
@@ -1110,6 +1111,67 @@ impl App {
         self.notify_success("cell edit queued");
     }
 
+    fn mark_selected_row_for_deletion(&mut self, state: &mut DatabaseViewState) {
+        let Some(entity) = state.selected_entity.clone() else {
+            self.notify_error("no table selected");
+            return;
+        };
+        if entity.kind != crate::db::DatabaseEntityKind::Table {
+            self.notify_error("only table rows can be deleted");
+            return;
+        }
+        let Some(data) = &state.selected_table_data else {
+            self.notify_error("no table data loaded");
+            return;
+        };
+        let Some(properties) = &state.selected_table_properties else {
+            self.notify_error("table properties are not loaded");
+            return;
+        };
+        let Some(row) = data.rows.get(state.selected_data_row) else {
+            self.notify_error("selected row is outside loaded data");
+            return;
+        };
+        let pk_columns = properties
+            .columns
+            .iter()
+            .filter(|column| column.primary_key)
+            .map(|column| column.name.clone())
+            .collect::<Vec<_>>();
+        if pk_columns.is_empty() {
+            self.notify_error("row delete requires a primary key");
+            return;
+        }
+        let Some(pk_values) = row_pk_values(data, row, &pk_columns) else {
+            self.notify_error("primary key columns must be visible in loaded data");
+            return;
+        };
+        if pk_values.iter().any(|(_, value)| value == "[NULL]") {
+            self.notify_error("cannot delete rows with NULL primary key values");
+            return;
+        }
+        let row_index = data.offset + state.selected_data_row;
+        let sql = build_delete_sql(state.connection.driver.as_deref(), &entity.name, &pk_values);
+        state.pending_edits.retain(|edit| {
+            !(edit.database == entity.database
+                && edit.entity == entity.name
+                && edit.row_index == row_index)
+        });
+        state.pending_deletes.retain(|delete| {
+            !(delete.database == entity.database
+                && delete.entity == entity.name
+                && delete.pk_values == pk_values)
+        });
+        state.pending_deletes.push(PendingTableDelete {
+            database: entity.database,
+            entity: entity.name,
+            row_index,
+            pk_values,
+            sql,
+        });
+        self.notify_success("row delete queued");
+    }
+
     fn remove_pending_edit_for_selected_cell(
         &mut self,
         state: &mut DatabaseViewState,
@@ -1125,7 +1187,8 @@ impl App {
         };
         let row_index = data.offset + state.selected_data_row;
         let column_index = state.selected_data_column;
-        let before = state.pending_edits.len();
+        let before_edits = state.pending_edits.len();
+        let before_deletes = state.pending_deletes.len();
         state.pending_edits.retain(|edit| {
             if edit.database != entity.database || edit.entity != entity.name {
                 return true;
@@ -1136,34 +1199,46 @@ impl App {
                 edit.row_index != row_index || edit.column_index != column_index
             }
         });
+        state.pending_deletes.retain(|delete| {
+            if delete.database != entity.database || delete.entity != entity.name {
+                return true;
+            }
+            delete.row_index != row_index
+        });
 
-        let removed = before.saturating_sub(state.pending_edits.len());
+        let removed_edits = before_edits.saturating_sub(state.pending_edits.len());
+        let removed_deletes = before_deletes.saturating_sub(state.pending_deletes.len());
+        let removed = removed_edits.saturating_add(removed_deletes);
         if removed == 0 {
-            self.notify("no pending edit selected");
+            self.notify("no pending change selected");
         } else if whole_row {
-            self.notify_success(format!("removed {removed} pending row edits"));
+            self.notify_success(format!("removed {removed} pending row changes"));
+        } else if removed_deletes > 0 {
+            self.notify_success("pending row delete removed");
         } else {
             self.notify_success("pending cell edit removed");
         }
     }
 
     async fn apply_pending_table_edits(&mut self, form: &PendingTableEditsForm) {
-        if form.edits.is_empty() {
-            self.notify("no pending edits to apply");
+        if form.changes.is_empty() {
+            self.notify("no pending changes to apply");
             return;
         }
         let View::Database(mut state) = std::mem::replace(&mut self.view, View::Connections) else {
             return;
         };
         let mut grouped_queries = Vec::<(String, Vec<String>)>::new();
-        for edit in &form.edits {
+        for change in &form.changes {
+            let database = change.database();
+            let sql = change.sql();
             if let Some((_, queries)) = grouped_queries
                 .iter_mut()
-                .find(|(database, _)| database == &edit.database)
+                .find(|(known_database, _)| known_database == database)
             {
-                queries.push(edit.sql.clone());
+                queries.push(sql.to_string());
             } else {
-                grouped_queries.push((edit.database.clone(), vec![edit.sql.clone()]));
+                grouped_queries.push((database.to_string(), vec![sql.to_string()]));
             }
         }
         let total = grouped_queries
@@ -1180,11 +1255,12 @@ impl App {
         match result {
             Ok(()) => {
                 state.pending_edits.clear();
-                self.notify_success(format!("applied {total} table edits"));
+                state.pending_deletes.clear();
+                self.notify_success(format!("applied {total} table changes"));
                 self.refresh_selected_table(state).await;
             }
             Err(error) => {
-                self.notify_error(format!("failed to apply table edits: {error}"));
+                self.notify_error(format!("failed to apply table changes: {error}"));
                 self.view = View::Database(state);
                 self.modal = Some(Modal::PendingTableEdits(form.clone()));
             }
@@ -1931,12 +2007,13 @@ impl App {
     }
 
     fn open_pending_table_edits_modal(&mut self, state: DatabaseViewState) {
-        if state.pending_edits.is_empty() {
-            self.notify("no pending table edits");
+        let changes = pending_table_changes(&state);
+        if changes.is_empty() {
+            self.notify("no pending table changes");
             self.view = View::Database(state);
             return;
         }
-        let form = PendingTableEditsForm::new(state.pending_edits.clone());
+        let form = PendingTableEditsForm::new(changes);
         self.view = View::Database(state);
         self.modal = Some(Modal::PendingTableEdits(form));
     }
@@ -2237,6 +2314,39 @@ fn row_pk_values(
         .collect()
 }
 
+fn pending_table_changes(state: &DatabaseViewState) -> Vec<PendingTableChange> {
+    state
+        .pending_edits
+        .iter()
+        .cloned()
+        .map(PendingTableChange::Edit)
+        .chain(
+            state
+                .pending_deletes
+                .iter()
+                .cloned()
+                .map(PendingTableChange::Delete),
+        )
+        .collect()
+}
+
+fn apply_pending_table_changes(state: &mut DatabaseViewState, changes: &[PendingTableChange]) {
+    state.pending_edits = changes
+        .iter()
+        .filter_map(|change| match change {
+            PendingTableChange::Edit(edit) => Some(edit.clone()),
+            PendingTableChange::Delete(_) => None,
+        })
+        .collect();
+    state.pending_deletes = changes
+        .iter()
+        .filter_map(|change| match change {
+            PendingTableChange::Edit(_) => None,
+            PendingTableChange::Delete(delete) => Some(delete.clone()),
+        })
+        .collect();
+}
+
 fn build_update_sql(
     driver: Option<&str>,
     table: &str,
@@ -2263,6 +2373,25 @@ fn build_update_sql(
         quote_identifier_for_driver(driver, table),
         quote_identifier_for_driver(driver, column),
         set_value,
+        where_clause
+    )
+}
+
+fn build_delete_sql(driver: Option<&str>, table: &str, pk_values: &[(String, String)]) -> String {
+    let where_clause = pk_values
+        .iter()
+        .map(|(column, value)| {
+            format!(
+                "{} = {}",
+                quote_identifier_for_driver(driver, column),
+                sql_literal(value)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    format!(
+        "DELETE FROM {} WHERE {}",
+        quote_identifier_for_driver(driver, table),
         where_clause
     )
 }

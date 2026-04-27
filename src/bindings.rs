@@ -93,8 +93,12 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "next/previous data page",
     },
     Binding {
-        keys: "Ctrl+d/Ctrl+u",
-        description: "move half page in data",
+        keys: "Ctrl+u",
+        description: "move half page up in data",
+    },
+    Binding {
+        keys: "Ctrl+d",
+        description: "mark row for deletion",
     },
     Binding {
         keys: "g/G",
@@ -126,7 +130,7 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
     },
     Binding {
         keys: "u/U",
-        description: "remove pending cell/row edits",
+        description: "remove pending cell/row changes",
     },
     Binding {
         keys: "v/V",

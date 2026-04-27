@@ -30,6 +30,7 @@ pub struct DatabaseViewState {
     pub table_filter: String,
     pub table_sort: String,
     pub pending_edits: Vec<PendingTableEdit>,
+    pub pending_deletes: Vec<PendingTableDelete>,
     pub databases: Vec<DatabaseNode>,
     pub selected_row: usize,
 }
@@ -148,8 +149,39 @@ pub struct PendingTableEdit {
 }
 
 #[derive(Debug, Clone)]
+pub struct PendingTableDelete {
+    pub database: String,
+    pub entity: String,
+    pub row_index: usize,
+    pub pk_values: Vec<(String, String)>,
+    pub sql: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum PendingTableChange {
+    Edit(PendingTableEdit),
+    Delete(PendingTableDelete),
+}
+
+impl PendingTableChange {
+    pub fn database(&self) -> &str {
+        match self {
+            Self::Edit(edit) => &edit.database,
+            Self::Delete(delete) => &delete.database,
+        }
+    }
+
+    pub fn sql(&self) -> &str {
+        match self {
+            Self::Edit(edit) => &edit.sql,
+            Self::Delete(delete) => &delete.sql,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct PendingTableEditsForm {
-    pub edits: Vec<PendingTableEdit>,
+    pub changes: Vec<PendingTableChange>,
     pub selected: usize,
 }
 
@@ -189,6 +221,7 @@ impl DatabaseViewState {
             table_filter: String::new(),
             table_sort: String::new(),
             pending_edits: Vec::new(),
+            pending_deletes: Vec::new(),
             databases: databases
                 .into_iter()
                 .map(|name| DatabaseNode {
@@ -664,36 +697,39 @@ impl TableQueryForm {
 }
 
 impl PendingTableEditsForm {
-    pub fn new(edits: Vec<PendingTableEdit>) -> Self {
-        Self { edits, selected: 0 }
+    pub fn new(changes: Vec<PendingTableChange>) -> Self {
+        Self {
+            changes,
+            selected: 0,
+        }
     }
 
     pub fn select_next(&mut self) {
-        if self.edits.is_empty() {
+        if self.changes.is_empty() {
             self.selected = 0;
         } else {
-            self.selected = (self.selected + 1) % self.edits.len();
+            self.selected = (self.selected + 1) % self.changes.len();
         }
     }
 
     pub fn select_previous(&mut self) {
-        if self.edits.is_empty() {
+        if self.changes.is_empty() {
             self.selected = 0;
         } else if self.selected == 0 {
-            self.selected = self.edits.len() - 1;
+            self.selected = self.changes.len() - 1;
         } else {
             self.selected -= 1;
         }
     }
 
     pub fn remove_selected(&mut self) {
-        if self.edits.is_empty() {
+        if self.changes.is_empty() {
             self.selected = 0;
             return;
         }
-        self.edits.remove(self.selected);
-        if self.selected >= self.edits.len() {
-            self.selected = self.edits.len().saturating_sub(1);
+        self.changes.remove(self.selected);
+        if self.selected >= self.changes.len() {
+            self.selected = self.changes.len().saturating_sub(1);
         }
     }
 }

@@ -169,6 +169,12 @@ pub(super) fn render_table_data(
             .enumerate()
             .map(|(visible_row_index, row)| {
                 let row_index = row_start + visible_row_index;
+                let row_deleted = state.pending_deletes.iter().any(|delete| {
+                    delete.row_index == data.offset + row_index
+                        && state.selected_entity.as_ref().is_some_and(|entity| {
+                            delete.database == entity.database && delete.entity == entity.name
+                        })
+                });
                 let mut cells = vec![Cell::from((data.offset + row_index + 1).to_string())];
 
                 for (column_index, _) in &visible_columns {
@@ -193,6 +199,8 @@ pub(super) fn render_table_data(
                             .fg(Color::Black)
                             .bg(Color::Cyan)
                             .add_modifier(Modifier::BOLD)
+                    } else if row_deleted {
+                        Style::default().fg(Color::Red)
                     } else if edited {
                         Style::default()
                             .fg(Color::Black)
@@ -247,12 +255,13 @@ pub(super) fn render_table_data(
                 .add_modifier(Modifier::BOLD),
         ));
     }
-    if !state.pending_edits.is_empty() {
+    let pending_changes_count = state.pending_edits.len() + state.pending_deletes.len();
+    if pending_changes_count > 0 {
         if !left_footer_spans.is_empty() {
             left_footer_spans.push(Span::raw("  "));
         }
         left_footer_spans.push(Span::styled(
-            format!("changes: {}", state.pending_edits.len()),
+            format!("changes: {pending_changes_count}"),
             Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
         ));
     }

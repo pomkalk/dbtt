@@ -14,8 +14,8 @@ use crate::{
     },
     connections::Connection,
     database_view::{
-        CellEditForm, DatabaseVisibilityForm, PendingTableEdit, PendingTableEditsForm,
-        TableColumnsForm, TableQueryFocus, TableQueryForm,
+        CellEditForm, DatabaseVisibilityForm, PendingTableChange, PendingTableDelete,
+        PendingTableEdit, PendingTableEditsForm, TableColumnsForm, TableQueryFocus, TableQueryForm,
     },
     file_picker::FilePickerState,
 };
@@ -248,7 +248,7 @@ fn render_cell_edit_modal(frame: &mut Frame, form: &CellEditForm) {
 fn render_pending_table_edits_modal(frame: &mut Frame, form: &PendingTableEditsForm) {
     let area = centered_rect(82, 70, frame.area());
     frame.render_widget(Clear, area);
-    let block = Block::bordered().title(" Pending table edits ");
+    let block = Block::bordered().title(" Pending table changes ");
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -259,30 +259,30 @@ fn render_pending_table_edits_modal(frame: &mut Frame, form: &PendingTableEditsF
     ])
     .areas(inner);
 
-    if form.edits.is_empty() {
+    if form.changes.is_empty() {
         frame.render_widget(
-            Paragraph::new("No pending edits.").alignment(Alignment::Center),
+            Paragraph::new("No pending changes.").alignment(Alignment::Center),
             list_area,
         );
     } else {
         let visible_rows = list_area.height.max(1) as usize;
         let start = modal_scroll_start(form.selected, visible_rows);
-        let end = (start + visible_rows).min(form.edits.len());
-        let lines = form.edits[start..end]
+        let end = (start + visible_rows).min(form.changes.len());
+        let lines = form.changes[start..end]
             .iter()
             .enumerate()
-            .map(|(offset, edit)| {
+            .map(|(offset, change)| {
                 let index = start + offset;
-                pending_edit_line(index, edit, index == form.selected)
+                pending_change_line(index, change, index == form.selected)
             })
             .collect::<Vec<_>>();
         frame.render_widget(Paragraph::new(lines), list_area);
     }
 
     let sql = form
-        .edits
+        .changes
         .get(form.selected)
-        .map(|edit| edit.sql.clone())
+        .map(|change| change.sql().to_string())
         .unwrap_or_else(|| "-".to_string());
     frame.render_widget(
         Paragraph::new(sql)
@@ -294,6 +294,13 @@ fn render_pending_table_edits_modal(frame: &mut Frame, form: &PendingTableEditsF
         Paragraph::new("j/k: select | d: remove | Ctrl+S: execute all | Esc/q: cancel"),
         help_area,
     );
+}
+
+fn pending_change_line(index: usize, change: &PendingTableChange, selected: bool) -> Line<'static> {
+    match change {
+        PendingTableChange::Edit(edit) => pending_edit_line(index, edit, selected),
+        PendingTableChange::Delete(delete) => pending_delete_line(index, delete, selected),
+    }
 }
 
 fn pending_edit_line(index: usize, edit: &PendingTableEdit, selected: bool) -> Line<'static> {
@@ -321,6 +328,30 @@ fn pending_edit_line(index: usize, edit: &PendingTableEdit, selected: bool) -> L
         Span::styled(format!(" ({})", edit.data_type), style.fg(Color::DarkGray)),
         Span::styled(" = ", style),
         Span::styled(value, style),
+    ])
+}
+
+fn pending_delete_line(index: usize, delete: &PendingTableDelete, selected: bool) -> Line<'static> {
+    let style = if selected {
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(Color::Red)
+    };
+    Line::from(vec![
+        Span::styled(
+            if selected { "> " } else { "  " },
+            Style::default().fg(Color::Cyan),
+        ),
+        Span::styled(format!("{:>2}. ", index + 1), style),
+        Span::styled("DELETE ", style.add_modifier(Modifier::BOLD)),
+        Span::styled(format!("{}.{}", delete.database, delete.entity), style),
+        Span::styled(
+            format!(" row #{}", delete.row_index + 1),
+            style.fg(Color::DarkGray),
+        ),
     ])
 }
 
