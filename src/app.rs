@@ -1956,6 +1956,16 @@ impl App {
             self.view = View::Database(state);
             return;
         };
+        let row_index = data.offset + state.selected_data_row;
+        if state.pending_deletes.iter().any(|delete| {
+            delete.database == entity.database
+                && delete.entity == entity.name
+                && delete.row_index == row_index
+        }) {
+            self.notify_error("row is marked for deletion");
+            self.view = View::Database(state);
+            return;
+        }
         let pk_columns = properties
             .columns
             .iter()
@@ -1988,7 +1998,6 @@ impl App {
             .map(|column| column.data_type.clone())
             .unwrap_or_else(|| "unknown".to_string());
         let cursor = value.len();
-        let row_index = data.offset + state.selected_data_row;
         let column_index = state.selected_data_column;
 
         self.view = View::Database(state);
