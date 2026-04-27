@@ -620,6 +620,35 @@ fn render_file_picker(frame: &mut Frame, picker: &FilePickerState) {
 
     let mut lines = vec![
         Line::from(format!("Directory: {}", picker.current_dir.display())),
+        Line::from(format!(
+            "Hidden files: {}",
+            if picker.show_hidden {
+                "shown"
+            } else {
+                "hidden"
+            }
+        )),
+        Line::from(vec![
+            Span::styled(
+                "Filter: ",
+                Style::default()
+                    .fg(if picker.is_filtering {
+                        Color::Green
+                    } else {
+                        Color::White
+                    })
+                    .add_modifier(if picker.is_filtering {
+                        Modifier::BOLD
+                    } else {
+                        Modifier::empty()
+                    }),
+            ),
+            Span::raw(if picker.filter.is_empty() {
+                "<none>".to_string()
+            } else {
+                picker.filter.clone()
+            }),
+        ]),
         Line::from(""),
     ];
 
@@ -631,7 +660,7 @@ fn render_file_picker(frame: &mut Frame, picker: &FilePickerState) {
     } else if picker.entries.is_empty() {
         lines.push(Line::from("<empty directory>"));
     } else {
-        let reserved_rows = 5usize;
+        let reserved_rows = 8usize;
         let visible_rows = area.height.saturating_sub(reserved_rows as u16).max(1) as usize;
         let scroll_start = file_picker_scroll_start(picker.selected, visible_rows);
         let scroll_end = (scroll_start + visible_rows).min(picker.entries.len());
@@ -677,13 +706,24 @@ fn render_file_picker(frame: &mut Frame, picker: &FilePickerState) {
 
     lines.push(Line::from(""));
     lines.push(Line::from(
-        "j/k: move | h: parent | l/Enter: open or select file | Esc/q: cancel",
+        "j/k: move | ../Left/Backspace: parent | h: hidden | Ctrl+F: filter | l/Enter: open or select | Esc/q: cancel",
     ));
 
     let paragraph = Paragraph::new(lines)
         .block(Block::bordered().title(" Select file "))
         .wrap(Wrap { trim: true });
     frame.render_widget(paragraph, area);
+
+    if picker.is_filtering {
+        let cursor_offset = "Filter: ".chars().count() + picker.filter.chars().count();
+        frame.set_cursor_position(Position {
+            x: area
+                .x
+                .saturating_add(1)
+                .saturating_add(cursor_offset.min(area.width.saturating_sub(2) as usize) as u16),
+            y: area.y.saturating_add(3),
+        });
+    }
 }
 
 fn file_picker_scroll_start(selected: usize, visible_rows: usize) -> usize {
