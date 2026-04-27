@@ -97,19 +97,23 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "move in navigation or data table",
     },
     Binding {
-        keys: "n/p",
+        keys: "]/[",
         description: "next/previous data page",
     },
     Binding {
-        keys: "Ctrl+u",
-        description: "move half page up in data",
+        keys: "Ctrl+d/u",
+        description: "move half page down/up in data",
     },
     Binding {
-        keys: "Ctrl+d",
+        keys: "Ctrl+f/b",
+        description: "move full page down/up in data",
+    },
+    Binding {
+        keys: "dd",
         description: "mark row for deletion",
     },
     Binding {
-        keys: "g/G",
+        keys: "gg/G",
         description: "move to start/end of data page",
     },
     Binding {
@@ -121,20 +125,24 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "count table rows",
     },
     Binding {
-        keys: "i/Enter",
+        keys: "Enter/K",
         description: "inspect selected cell or enter focused workspace",
     },
     Binding {
-        keys: "e",
+        keys: "e/i",
         description: "edit selected cell",
     },
     Binding {
-        keys: "A",
+        keys: "A/o/O",
         description: "add new row",
     },
     Binding {
+        keys: "yy/p",
+        description: "yank row / paste as pending insert",
+    },
+    Binding {
         keys: "D",
-        description: "duplicate selected row",
+        description: "duplicate selected row in new row modal",
     },
     Binding {
         keys: "Ctrl+A",
@@ -153,7 +161,7 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "configure/reset table columns",
     },
     Binding {
-        keys: "f/F",
+        keys: "f/F or /",
         description: "configure/reset filter and sort",
     },
     Binding {
@@ -171,6 +179,14 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
     Binding {
         keys: "h",
         description: "collapse database node",
+    },
+    Binding {
+        keys: "zo/zc/za",
+        description: "open/close/toggle database node",
+    },
+    Binding {
+        keys: "zR/zM",
+        description: "expand/collapse all database nodes",
     },
     Binding {
         keys: "v",
@@ -330,7 +346,7 @@ pub const TABLE_QUERY_BINDINGS: &[Binding] = &[
 
 pub const NEW_ROW_BINDINGS: &[Binding] = &[
     Binding {
-        keys: "j/k",
+        keys: "Up/Down",
         description: "move between fields",
     },
     Binding {

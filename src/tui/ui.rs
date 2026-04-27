@@ -272,7 +272,7 @@ fn render_new_row_modal(frame: &mut Frame, form: &NewRowForm) {
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), list_area);
     frame.render_widget(
         Paragraph::new(
-            "j/k or Tab: field | Left/Right: cursor | Ctrl+U: NULL | Ctrl+N: actions | Ctrl+S: queue insert | Esc/q: cancel",
+            "Up/Down or Tab: field | Left/Right: cursor | Ctrl+U: NULL | Ctrl+N: actions | Ctrl+S: queue insert | Esc/q: cancel",
         ),
         help_area,
     );

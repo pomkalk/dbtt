@@ -33,8 +33,17 @@ pub struct App {
     pub notifications: Notifications,
     pub settings: ProjectSettings,
     pub show_help: bool,
+    pending_key_sequence: Option<char>,
+    yanked_table_row: Option<YankedTableRow>,
     pending_table_data: Option<PendingTableData>,
     should_quit: bool,
+}
+
+#[derive(Debug, Clone)]
+struct YankedTableRow {
+    database: String,
+    entity: String,
+    fields: Vec<NewRowField>,
 }
 
 #[derive(Debug)]
@@ -119,6 +128,8 @@ impl App {
             notifications: Notifications::default(),
             settings,
             show_help: false,
+            pending_key_sequence: None,
+            yanked_table_row: None,
             pending_table_data: None,
             should_quit: false,
         }
@@ -156,6 +167,7 @@ impl App {
 
     pub async fn handle_key(&mut self, key: KeyEvent) {
         if self.is_notifications_history_key(key) {
+            self.pending_key_sequence = None;
             self.open_notifications_history();
             return;
         }
@@ -166,11 +178,13 @@ impl App {
         }
 
         if key.code == KeyCode::Char('?') {
+            self.pending_key_sequence = None;
             self.show_help = true;
             return;
         }
 
         if let Some(modal) = self.modal.take() {
+            self.pending_key_sequence = None;
             self.handle_modal_key(modal, key).await;
             return;
         }
@@ -213,6 +227,11 @@ impl App {
             return;
         }
 
+        if self.handle_database_key_sequence(&mut state, key).await {
+            self.view = View::Database(state);
+            return;
+        }
+
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {}
             KeyCode::Char('Q') => self.should_quit = true,
@@ -228,6 +247,11 @@ impl App {
                 if key.modifiers.contains(KeyModifiers::CONTROL)
                     && state.focus == DatabaseFocus::Left
                     && state.left_tab == LeftTab::Db =>
+            {
+                self.start_navigation_filter(state).await;
+            }
+            KeyCode::Char('/')
+                if state.focus == DatabaseFocus::Left && state.left_tab == LeftTab::Db =>
             {
                 self.start_navigation_filter(state).await;
             }
@@ -262,6 +286,12 @@ impl App {
                 self.view = View::Database(state);
             }
             KeyCode::Enter
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.open_selected_cell_details(state);
+            }
+            KeyCode::Char('K')
                 if state.focus == DatabaseFocus::WorkspaceBody
                     && state.workspace_tab == WorkspaceTab::Data =>
             {
@@ -328,7 +358,7 @@ impl App {
                     && state.focus == DatabaseFocus::WorkspaceBody
                     && state.workspace_tab == WorkspaceTab::Data =>
             {
-                self.mark_selected_row_for_deletion(&mut state);
+                self.move_data_cursor_half_page(&mut state, true);
                 self.view = View::Database(state);
             }
             KeyCode::Char('u')
@@ -339,11 +369,20 @@ impl App {
                 self.move_data_cursor_half_page(&mut state, false);
                 self.view = View::Database(state);
             }
-            KeyCode::Char('g')
-                if state.focus == DatabaseFocus::WorkspaceBody
+            KeyCode::Char('f')
+                if key.modifiers.contains(KeyModifiers::CONTROL)
+                    && state.focus == DatabaseFocus::WorkspaceBody
                     && state.workspace_tab == WorkspaceTab::Data =>
             {
-                state.selected_data_row = 0;
+                self.move_data_cursor_full_page(&mut state, true);
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('b')
+                if key.modifiers.contains(KeyModifiers::CONTROL)
+                    && state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.move_data_cursor_full_page(&mut state, false);
                 self.view = View::Database(state);
             }
             KeyCode::Char('G')
@@ -355,14 +394,14 @@ impl App {
                 }
                 self.view = View::Database(state);
             }
-            KeyCode::Char('n')
+            KeyCode::Char(']')
                 if state.focus == DatabaseFocus::WorkspaceBody
                     && state.workspace_tab == WorkspaceTab::Data =>
             {
                 self.load_selected_table_page(state, PageRequest::Next)
                     .await;
             }
-            KeyCode::Char('p')
+            KeyCode::Char('[')
                 if state.focus == DatabaseFocus::WorkspaceBody
                     && state.workspace_tab == WorkspaceTab::Data =>
             {
@@ -392,7 +431,7 @@ impl App {
                 if state.focus == DatabaseFocus::WorkspaceBody
                     && state.workspace_tab == WorkspaceTab::Data =>
             {
-                self.open_selected_cell_details(state);
+                self.open_cell_edit_modal(state);
             }
             KeyCode::Char('e')
                 if state.focus == DatabaseFocus::WorkspaceBody
@@ -413,11 +452,23 @@ impl App {
             {
                 self.open_new_row_modal(state);
             }
+            KeyCode::Char('o') | KeyCode::Char('O')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.open_new_row_modal(state);
+            }
             KeyCode::Char('D')
                 if state.focus == DatabaseFocus::WorkspaceBody
                     && state.workspace_tab == WorkspaceTab::Data =>
             {
                 self.open_duplicate_row_modal(state);
+            }
+            KeyCode::Char('p')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.paste_yanked_table_row(state);
             }
             KeyCode::Char('u')
                 if state.focus == DatabaseFocus::WorkspaceBody
@@ -446,6 +497,12 @@ impl App {
                 self.reset_table_columns(state);
             }
             KeyCode::Char('f')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.open_table_query_modal(state);
+            }
+            KeyCode::Char('/')
                 if state.focus == DatabaseFocus::WorkspaceBody
                     && state.workspace_tab == WorkspaceTab::Data =>
             {
@@ -537,6 +594,100 @@ impl App {
         }
     }
 
+    async fn handle_database_key_sequence(
+        &mut self,
+        state: &mut DatabaseViewState,
+        key: KeyEvent,
+    ) -> bool {
+        let KeyCode::Char(char) = key.code else {
+            self.pending_key_sequence = None;
+            return false;
+        };
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            || key.modifiers.contains(KeyModifiers::ALT)
+        {
+            self.pending_key_sequence = None;
+            return false;
+        }
+
+        if let Some(prefix) = self.pending_key_sequence.take() {
+            match (prefix, char) {
+                ('d', 'd')
+                    if state.focus == DatabaseFocus::WorkspaceBody
+                        && state.workspace_tab == WorkspaceTab::Data =>
+                {
+                    self.mark_selected_row_for_deletion(state);
+                    return true;
+                }
+                ('g', 'g')
+                    if state.focus == DatabaseFocus::WorkspaceBody
+                        && state.workspace_tab == WorkspaceTab::Data =>
+                {
+                    state.selected_data_row = 0;
+                    return true;
+                }
+                ('y', 'y')
+                    if state.focus == DatabaseFocus::WorkspaceBody
+                        && state.workspace_tab == WorkspaceTab::Data =>
+                {
+                    match self.yanked_row_from_selected(state) {
+                        Ok(row) => {
+                            self.yanked_table_row = Some(row);
+                            self.notify_success("row yanked");
+                        }
+                        Err(error) => self.notify_error(error),
+                    }
+                    return true;
+                }
+                ('z', 'o')
+                    if state.focus == DatabaseFocus::Left && state.left_tab == LeftTab::Db =>
+                {
+                    self.expand_selected_database_node(state).await;
+                    return true;
+                }
+                ('z', 'c')
+                    if state.focus == DatabaseFocus::Left && state.left_tab == LeftTab::Db =>
+                {
+                    state.collapse_selected_directory();
+                    self.persist_database_navigation(state);
+                    return true;
+                }
+                ('z', 'a')
+                    if state.focus == DatabaseFocus::Left && state.left_tab == LeftTab::Db =>
+                {
+                    self.toggle_selected_database_node(state).await;
+                    return true;
+                }
+                ('z', 'R')
+                    if state.focus == DatabaseFocus::Left && state.left_tab == LeftTab::Db =>
+                {
+                    self.expand_all_database_nodes(state).await;
+                    return true;
+                }
+                ('z', 'M')
+                    if state.focus == DatabaseFocus::Left && state.left_tab == LeftTab::Db =>
+                {
+                    collapse_all_database_nodes(state);
+                    self.persist_database_navigation(state);
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
+        let data_table = state.focus == DatabaseFocus::WorkspaceBody
+            && state.workspace_tab == WorkspaceTab::Data;
+        let database_tree = state.focus == DatabaseFocus::Left && state.left_tab == LeftTab::Db;
+        let starts_sequence =
+            (data_table && matches!(char, 'd' | 'g' | 'y')) || (database_tree && char == 'z');
+        if starts_sequence {
+            self.pending_key_sequence = Some(char);
+            return true;
+        }
+
+        false
+    }
+
     async fn handle_navigation_filter_key(&mut self, mut state: DatabaseViewState, key: KeyEvent) {
         match key.code {
             KeyCode::Enter | KeyCode::Esc => {
@@ -581,6 +732,117 @@ impl App {
         state.is_filtering_navigation = true;
         state.selected_row = 0;
         self.view = View::Database(state);
+    }
+
+    async fn expand_selected_database_node(&mut self, state: &mut DatabaseViewState) {
+        let Some(selected_row) = state.rows().get(state.selected_row).copied() else {
+            return;
+        };
+        match selected_row {
+            DatabaseRow::Database(database_index) => {
+                self.ensure_database_entities_loaded(state, database_index)
+                    .await;
+                if let Some(database) = state.databases.get_mut(database_index) {
+                    database.expanded = true;
+                }
+            }
+            DatabaseRow::TablesGroup(database_index) | DatabaseRow::Table(database_index, _) => {
+                self.ensure_database_entities_loaded(state, database_index)
+                    .await;
+                if let Some(database) = state.databases.get_mut(database_index) {
+                    database.expanded = true;
+                    database.tables_expanded = true;
+                }
+            }
+            DatabaseRow::ViewsGroup(database_index) | DatabaseRow::View(database_index, _) => {
+                self.ensure_database_entities_loaded(state, database_index)
+                    .await;
+                if let Some(database) = state.databases.get_mut(database_index) {
+                    database.expanded = true;
+                    database.views_expanded = true;
+                }
+            }
+        }
+        state.clamp_selected_row();
+        self.persist_database_navigation(state);
+    }
+
+    async fn toggle_selected_database_node(&mut self, state: &mut DatabaseViewState) {
+        let Some(selected_row) = state.rows().get(state.selected_row).copied() else {
+            return;
+        };
+        match selected_row {
+            DatabaseRow::Database(database_index) => {
+                let expanded = state
+                    .databases
+                    .get(database_index)
+                    .is_some_and(|database| database.expanded);
+                if expanded {
+                    state.collapse_selected_directory();
+                } else {
+                    self.expand_selected_database_node(state).await;
+                }
+            }
+            DatabaseRow::TablesGroup(database_index) | DatabaseRow::Table(database_index, _) => {
+                let expanded = state
+                    .databases
+                    .get(database_index)
+                    .is_some_and(|database| database.tables_expanded);
+                if let Some(database) = state.databases.get_mut(database_index) {
+                    database.expanded = true;
+                    database.tables_expanded = !expanded;
+                }
+            }
+            DatabaseRow::ViewsGroup(database_index) | DatabaseRow::View(database_index, _) => {
+                let expanded = state
+                    .databases
+                    .get(database_index)
+                    .is_some_and(|database| database.views_expanded);
+                if let Some(database) = state.databases.get_mut(database_index) {
+                    database.expanded = true;
+                    database.views_expanded = !expanded;
+                }
+            }
+        }
+        state.clamp_selected_row();
+        self.persist_database_navigation(state);
+    }
+
+    async fn expand_all_database_nodes(&mut self, state: &mut DatabaseViewState) {
+        for index in 0..state.databases.len() {
+            self.ensure_database_entities_loaded(state, index).await;
+            if let Some(database) = state.databases.get_mut(index) {
+                database.expanded = true;
+                database.tables_expanded = true;
+                database.views_expanded = true;
+            }
+        }
+        state.clamp_selected_row();
+        self.persist_database_navigation(state);
+    }
+
+    async fn ensure_database_entities_loaded(
+        &mut self,
+        state: &mut DatabaseViewState,
+        database_index: usize,
+    ) {
+        let Some(database) = state.databases.get(database_index) else {
+            return;
+        };
+        if database.entities.is_some() {
+            return;
+        }
+        let database_name = database.name.clone();
+        match list_entities(&state.connection, &database_name).await {
+            Ok(entities) => {
+                if let Some(database) = state.databases.get_mut(database_index) {
+                    database.entities = Some(entities);
+                }
+            }
+            Err(error) => {
+                self.notify_error(format!("failed to load database entities: {error}"));
+            }
+        }
     }
 
     async fn handle_modal_key(&mut self, modal: Modal, key: KeyEvent) {
@@ -909,11 +1171,11 @@ impl App {
                 }
                 self.modal = Some(Modal::NewRow(form.clone()));
             }
-            KeyCode::Char('j') | KeyCode::Down | KeyCode::Tab => {
+            KeyCode::Down | KeyCode::Tab => {
                 form.select_next();
                 self.modal = Some(Modal::NewRow(form.clone()));
             }
-            KeyCode::Char('k') | KeyCode::Up | KeyCode::BackTab => {
+            KeyCode::Up | KeyCode::BackTab => {
                 form.select_previous();
                 self.modal = Some(Modal::NewRow(form.clone()));
             }
@@ -1938,6 +2200,18 @@ impl App {
         }
     }
 
+    fn move_data_cursor_full_page(&self, state: &mut DatabaseViewState, down: bool) {
+        let step = state.data_visible_row_count.max(1);
+        if down {
+            if let Some(data) = &state.selected_table_data {
+                state.selected_data_row =
+                    (state.selected_data_row + step).min(data.rows.len().saturating_sub(1));
+            }
+        } else {
+            state.selected_data_row = state.selected_data_row.saturating_sub(step);
+        }
+    }
+
     async fn refresh_database_view(&mut self, mut state: DatabaseViewState) {
         if state.selected_entity.is_some() {
             self.refresh_selected_table(state).await;
@@ -2275,30 +2549,76 @@ impl App {
     }
 
     fn open_duplicate_row_modal(&mut self, state: DatabaseViewState) {
-        let Some(entity) = state.selected_entity.clone() else {
+        let row = match self.yanked_row_from_selected(&state) {
+            Ok(row) => row,
+            Err(error) => {
+                self.notify_error(error.replace("yanked", "duplicated"));
+                self.view = View::Database(state);
+                return;
+            }
+        };
+
+        if row.fields.is_empty() {
+            self.notify_error("table has no columns");
+            self.view = View::Database(state);
+            return;
+        }
+
+        self.view = View::Database(state);
+        self.modal = Some(Modal::NewRow(NewRowForm {
+            database: row.database,
+            entity: row.entity,
+            fields: row.fields,
+            selected: 0,
+            action_menu_open: false,
+        }));
+    }
+
+    fn paste_yanked_table_row(&mut self, state: DatabaseViewState) {
+        let Some(row) = self.yanked_table_row.clone() else {
+            self.notify_error("no yanked row");
+            self.view = View::Database(state);
+            return;
+        };
+        let Some(entity) = &state.selected_entity else {
             self.notify_error("no table selected");
             self.view = View::Database(state);
             return;
         };
-        if entity.kind != crate::db::DatabaseEntityKind::Table {
-            self.notify_error("only tables can be inserted into");
+        if row.database != entity.database || row.entity != entity.name {
+            self.notify_error("yanked row belongs to another table");
             self.view = View::Database(state);
             return;
         }
+
+        self.view = View::Database(state);
+        self.queue_new_row(&NewRowForm {
+            database: row.database,
+            entity: row.entity,
+            fields: row.fields,
+            selected: 0,
+            action_menu_open: false,
+        });
+    }
+
+    fn yanked_row_from_selected(
+        &self,
+        state: &DatabaseViewState,
+    ) -> Result<YankedTableRow, String> {
+        let Some(entity) = state.selected_entity.clone() else {
+            return Err("no table selected".to_string());
+        };
+        if entity.kind != crate::db::DatabaseEntityKind::Table {
+            return Err("only table rows can be yanked".to_string());
+        }
         let Some(properties) = &state.selected_table_properties else {
-            self.notify_error("table properties are not loaded");
-            self.view = View::Database(state);
-            return;
+            return Err("table properties are not loaded".to_string());
         };
         let Some(data) = &state.selected_table_data else {
-            self.notify_error("no table data loaded");
-            self.view = View::Database(state);
-            return;
+            return Err("no table data loaded".to_string());
         };
         let Some(row) = data.rows.get(state.selected_data_row) else {
-            self.notify_error("selected row is outside loaded data");
-            self.view = View::Database(state);
-            return;
+            return Err("selected row is outside loaded data".to_string());
         };
 
         let row_index = data.offset + state.selected_data_row;
@@ -2343,20 +2663,12 @@ impl App {
                 }
             })
             .collect::<Vec<_>>();
-        if fields.is_empty() {
-            self.notify_error("table has no columns");
-            self.view = View::Database(state);
-            return;
-        }
 
-        self.view = View::Database(state);
-        self.modal = Some(Modal::NewRow(NewRowForm {
+        Ok(YankedTableRow {
             database: entity.database,
             entity: entity.name,
             fields,
-            selected: 0,
-            action_menu_open: false,
-        }));
+        })
     }
 
     fn open_table_columns_modal(&mut self, state: DatabaseViewState) {
@@ -2771,6 +3083,15 @@ fn selected_cell_filter(state: &DatabaseViewState, data: &TableData, column_name
     } else {
         format!("{column_name} = {}", sql_literal(&value))
     }
+}
+
+fn collapse_all_database_nodes(state: &mut DatabaseViewState) {
+    for database in &mut state.databases {
+        database.expanded = false;
+        database.tables_expanded = false;
+        database.views_expanded = false;
+    }
+    state.clamp_selected_row();
 }
 
 fn build_update_sql(
