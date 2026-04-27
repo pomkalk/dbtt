@@ -146,22 +146,39 @@ pub(super) fn render_table_data(
         }
 
         let grid_style = Style::default().fg(Color::DarkGray);
+        let sort_columns = table_sort_columns(&state.table_sort, &data.columns);
+        let default_header_style = Style::default()
+            .fg(Color::White)
+            .add_modifier(Modifier::BOLD);
+        let sorted_header_style = Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD);
         let mut header_cells = vec![
-            Cell::from("#").style(
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
-            ),
+            Cell::from("#").style(default_header_style),
         ];
         for (column_index, _) in &visible_columns {
             header_cells.push(Cell::from("│").style(grid_style));
-            header_cells.push(
-                Cell::from(data.columns[*column_index].clone()).style(
-                    Style::default()
-                        .fg(Color::Yellow)
-                        .add_modifier(Modifier::BOLD),
-                ),
-            );
+            let column_name = &data.columns[*column_index];
+            let sort = sort_columns
+                .iter()
+                .enumerate()
+                .find(|(_, sort)| sort.column == *column_name);
+            let header = if let Some((sort_index, sort)) = sort {
+                let suffix = if sort_columns.len() > 1 {
+                    format!("{}[{}]", sort.direction.arrow(), sort_index + 1)
+                } else {
+                    sort.direction.arrow().to_string()
+                };
+                format!("{column_name} {suffix}")
+            } else {
+                column_name.clone()
+            };
+            let style = if sort.is_some() {
+                sorted_header_style
+            } else {
+                default_header_style
+            };
+            header_cells.push(Cell::from(header).style(style));
         }
         let header = Row::new(header_cells);
         let rows = visible_rows
@@ -457,4 +474,78 @@ fn pending_edit_display_value(edit: &PendingTableEdit) -> String {
         .as_deref()
         .map(table_display_value)
         .unwrap_or_else(|| "[NULL]".to_string())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SortColumn {
+    column: String,
+    direction: SortDirection,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SortDirection {
+    Asc,
+    Desc,
+}
+
+impl SortDirection {
+    fn arrow(self) -> &'static str {
+        match self {
+            Self::Asc => "↑",
+            Self::Desc => "↓",
+        }
+    }
+}
+
+fn table_sort_columns(sort: &str, columns: &[String]) -> Vec<SortColumn> {
+    let sort = sort.trim().trim_end_matches(';').trim();
+    if sort.is_empty() {
+        return Vec::new();
+    }
+
+    sort.split(',')
+        .filter_map(|part| parse_sort_column(part, columns))
+        .collect()
+}
+
+fn parse_sort_column(part: &str, columns: &[String]) -> Option<SortColumn> {
+    let tokens = part
+        .split_whitespace()
+        .map(|token| token.trim_matches(|char| matches!(char, ',' | ';')))
+        .filter(|token| !token.is_empty())
+        .collect::<Vec<_>>();
+    let raw_column = tokens.first()?;
+    let normalized = normalize_sort_column(raw_column);
+    let column = columns
+        .iter()
+        .find(|column| normalize_sort_column(column) == normalized)?
+        .clone();
+    let direction = if tokens
+        .iter()
+        .skip(1)
+        .any(|token| token.eq_ignore_ascii_case("desc"))
+    {
+        SortDirection::Desc
+    } else {
+        SortDirection::Asc
+    };
+    Some(SortColumn { column, direction })
+}
+
+fn normalize_sort_column(column: &str) -> String {
+    let column = column
+        .trim()
+        .trim_matches('"')
+        .trim_matches('`')
+        .trim_matches('[')
+        .trim_matches(']');
+    let column = column
+        .rsplit('.')
+        .next()
+        .unwrap_or(column)
+        .trim_matches('"')
+        .trim_matches('`')
+        .trim_matches('[')
+        .trim_matches(']');
+    column.to_lowercase()
 }

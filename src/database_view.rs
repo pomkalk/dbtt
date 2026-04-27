@@ -127,6 +127,7 @@ pub struct CellEditForm {
     pub entity: String,
     pub field_name: String,
     pub data_type: String,
+    pub original_value: Option<String>,
     pub value: String,
     pub cursor: usize,
     pub null_value: bool,

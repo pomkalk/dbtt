@@ -996,7 +996,17 @@ impl App {
                 form.null_value = true;
                 self.modal = Some(Modal::CellEdit(form.clone()));
             }
-            KeyCode::Enter => self.queue_cell_edit(form),
+            KeyCode::Enter => {
+                if !cell_edit_changed(form) {
+                    if self.remove_pending_edit_for_form(form) {
+                        self.notify_success("pending cell edit removed");
+                    } else {
+                        self.notify("cell value was not changed");
+                    }
+                    return;
+                }
+                self.queue_cell_edit(form);
+            }
             KeyCode::Left => {
                 form.cursor = previous_char_boundary(&form.value, form.cursor);
                 self.modal = Some(Modal::CellEdit(form.clone()));
@@ -1109,6 +1119,20 @@ impl App {
             state.pending_edits.push(edit);
         }
         self.notify_success("cell edit queued");
+    }
+
+    fn remove_pending_edit_for_form(&mut self, form: &CellEditForm) -> bool {
+        let View::Database(state) = &mut self.view else {
+            return false;
+        };
+        let before = state.pending_edits.len();
+        state.pending_edits.retain(|pending| {
+            !(pending.database == form.database
+                && pending.entity == form.entity
+                && pending.field_name == form.field_name
+                && pending.pk_values == form.pk_values)
+        });
+        before != state.pending_edits.len()
     }
 
     fn mark_selected_row_for_deletion(&mut self, state: &mut DatabaseViewState) {
@@ -1987,10 +2011,21 @@ impl App {
             self.view = View::Database(state);
             return;
         }
-        let value = row
+        let original_row_value = row
             .get(state.selected_data_column)
             .cloned()
             .unwrap_or_default();
+        let original_value = (original_row_value != "[NULL]").then(|| original_row_value.clone());
+        let pending_edit = state.pending_edits.iter().find(|edit| {
+            edit.database == entity.database
+                && edit.entity == entity.name
+                && edit.row_index == row_index
+                && edit.column_index == state.selected_data_column
+        });
+        let value = pending_edit
+            .and_then(|edit| edit.new_value.clone())
+            .unwrap_or_else(|| original_row_value.clone());
+        let null_value = pending_edit.is_some_and(|edit| edit.new_value.is_none());
         let data_type = properties
             .columns
             .iter()
@@ -2006,9 +2041,10 @@ impl App {
             entity: entity.name,
             field_name,
             data_type,
+            original_value,
             value,
             cursor,
-            null_value: false,
+            null_value,
             row_index,
             column_index,
             pk_values,
@@ -2276,6 +2312,14 @@ fn display_cell_value(value: &str) -> String {
         "[EMPTY]".to_string()
     } else {
         value.to_string()
+    }
+}
+
+fn cell_edit_changed(form: &CellEditForm) -> bool {
+    if form.null_value {
+        form.original_value.is_some()
+    } else {
+        form.original_value.as_deref() != Some(form.value.as_str())
     }
 }
 
