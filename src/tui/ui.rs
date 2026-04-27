@@ -15,8 +15,9 @@ use crate::{
     },
     connections::Connection,
     database_view::{
-        DatabaseFocus, DatabaseRow, DatabaseViewState, DatabaseVisibilityForm, LeftTab,
-        TableColumnsForm, TablePropertiesTab, TableQueryFocus, TableQueryForm, WorkspaceTab,
+        CellEditForm, DatabaseFocus, DatabaseRow, DatabaseViewState, DatabaseVisibilityForm,
+        LeftTab, PendingTableEdit, PendingTableEditsForm, TableColumnsForm, TablePropertiesTab,
+        TableQueryFocus, TableQueryForm, WorkspaceTab,
     },
     db::DatabaseEntityKind,
     file_picker::FilePickerState,
@@ -466,7 +467,17 @@ fn render_table_data(
 
                 for (column_index, _) in &visible_columns {
                     let value = row.get(*column_index).map(String::as_str).unwrap_or("");
-                    let display_value = table_display_value(value);
+                    let edit = state.pending_edits.iter().find(|edit| {
+                        edit.row_index == data.offset + row_index
+                            && edit.column_index == *column_index
+                            && state.selected_entity.as_ref().is_some_and(|entity| {
+                                edit.database == entity.database && edit.entity == entity.name
+                            })
+                    });
+                    let display_value = edit
+                        .map(pending_edit_display_value)
+                        .unwrap_or_else(|| table_display_value(value));
+                    let edited = edit.is_some();
                     let selected = state.focus == DatabaseFocus::WorkspaceBody
                         && state.workspace_tab == WorkspaceTab::Data
                         && state.selected_data_row == row_index
@@ -475,6 +486,11 @@ fn render_table_data(
                         Style::default()
                             .fg(Color::Black)
                             .bg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD)
+                    } else if edited {
+                        Style::default()
+                            .fg(Color::Black)
+                            .bg(Color::Green)
                             .add_modifier(Modifier::BOLD)
                     } else {
                         Style::default()
@@ -522,6 +538,26 @@ fn render_table_data(
             label,
             Style::default()
                 .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+    if !state.pending_edits.is_empty() {
+        if !left_footer_spans.is_empty() {
+            left_footer_spans.push(Span::raw("  "));
+        }
+        left_footer_spans.push(Span::styled(
+            format!("changes: {}", state.pending_edits.len()),
+            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+        ));
+    }
+    if !state.table_filter.is_empty() || !state.table_sort.is_empty() {
+        if !left_footer_spans.is_empty() {
+            left_footer_spans.push(Span::raw("  "));
+        }
+        left_footer_spans.push(Span::styled(
+            "filter/sort active",
+            Style::default()
+                .fg(Color::Green)
                 .add_modifier(Modifier::BOLD),
         ));
     }
@@ -884,7 +920,7 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
             "j/k: select | c/Enter: connect | R: refresh | n: new | e: edit | i: info | I: notifications | t: test | d: delete | ?: help | q/Q: quit"
         }
         View::Database(_) => {
-            "R: refresh | i: inspect cell | v/V: columns/reset | n/p: data pages | Ctrl+d/u: half page | M: limit | c: count | Ctrl+O: table list | q: connections"
+            "R: refresh | i/e: inspect/edit cell | Ctrl+A: pending edits | v/V: columns/reset | n/p: data pages | Ctrl+d/u: half page | M: limit | c: count | Ctrl+O: table list | q: connections"
         }
     };
 
@@ -929,6 +965,8 @@ fn render_modal(frame: &mut Frame, app: &App, modal: &Modal) {
         Modal::DatabaseVisibility(form) => render_database_visibility_modal(frame, form),
         Modal::TableColumns(form) => render_table_columns_modal(frame, form),
         Modal::TableQuery(form) => render_table_query_modal(frame, form),
+        Modal::CellEdit(form) => render_cell_edit_modal(frame, form),
+        Modal::PendingTableEdits(form) => render_pending_table_edits_modal(frame, form),
         Modal::TableLimitInput { value, cursor } => render_table_limit_modal(frame, value, *cursor),
         Modal::CellDetails {
             field_name,
@@ -1003,6 +1041,174 @@ fn render_cell_details_modal(
         Paragraph::new("h/j/k/l or arrows: scroll | J: pretty JSON | Esc/q/Enter: close"),
         help_area,
     );
+}
+
+fn render_cell_edit_modal(frame: &mut Frame, form: &CellEditForm) {
+    let area = cell_details_area(frame.area(), &form.field_name, &form.data_type, &form.value);
+    frame.render_widget(Clear, area);
+    let block = Block::bordered().title(" Edit cell ");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let [meta_area, value_area, help_area] = Layout::vertical([
+        Constraint::Length(4),
+        Constraint::Min(3),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+    let new_value = if form.null_value {
+        Span::styled("NULL", Style::default().fg(Color::Red))
+    } else if form.value.is_empty() {
+        Span::styled("[EMPTY]", Style::default().fg(Color::DarkGray))
+    } else {
+        Span::raw(form.value.clone())
+    };
+    frame.render_widget(
+        Paragraph::new(vec![
+            Line::from(vec![
+                Span::styled("Table: ", Style::default().add_modifier(Modifier::BOLD)),
+                Span::raw(format!("{}.{}", form.database, form.entity)),
+            ]),
+            Line::from(vec![
+                Span::styled("Field: ", Style::default().add_modifier(Modifier::BOLD)),
+                Span::raw(form.field_name.clone()),
+            ]),
+            Line::from(vec![
+                Span::styled("Type:  ", Style::default().add_modifier(Modifier::BOLD)),
+                Span::raw(form.data_type.clone()),
+            ]),
+            Line::from(vec![
+                Span::styled("Value: ", Style::default().add_modifier(Modifier::BOLD)),
+                new_value,
+            ]),
+        ]),
+        meta_area,
+    );
+    frame.render_widget(
+        Paragraph::new(form.value.clone())
+            .block(Block::bordered().title(if form.null_value {
+                " New value: NULL "
+            } else {
+                " New value * "
+            }))
+            .wrap(Wrap { trim: false }),
+        value_area,
+    );
+    frame.render_widget(
+        Paragraph::new("Enter: queue edit | Ctrl+U: set NULL | Left/Right: cursor | Esc/q: cancel"),
+        help_area,
+    );
+
+    if !form.null_value {
+        let cursor = form.cursor.min(form.value.len());
+        let cursor_width = form.value[..cursor].chars().count();
+        frame.set_cursor_position(Position::new(
+            value_area.x + 1 + cursor_width.min(value_area.width.saturating_sub(2) as usize) as u16,
+            value_area.y + 1,
+        ));
+    }
+}
+
+fn render_pending_table_edits_modal(frame: &mut Frame, form: &PendingTableEditsForm) {
+    let area = centered_rect(82, 70, frame.area());
+    frame.render_widget(Clear, area);
+    let block = Block::bordered().title(" Pending table edits ");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let [list_area, sql_area, help_area] = Layout::vertical([
+        Constraint::Percentage(45),
+        Constraint::Min(4),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+
+    if form.edits.is_empty() {
+        frame.render_widget(
+            Paragraph::new("No pending edits.").alignment(Alignment::Center),
+            list_area,
+        );
+    } else {
+        let visible_rows = list_area.height.max(1) as usize;
+        let start = modal_scroll_start(form.selected, visible_rows);
+        let end = (start + visible_rows).min(form.edits.len());
+        let lines = form.edits[start..end]
+            .iter()
+            .enumerate()
+            .map(|(offset, edit)| {
+                let index = start + offset;
+                pending_edit_line(index, edit, index == form.selected)
+            })
+            .collect::<Vec<_>>();
+        frame.render_widget(Paragraph::new(lines), list_area);
+    }
+
+    let sql = form
+        .edits
+        .get(form.selected)
+        .map(|edit| edit.sql.clone())
+        .unwrap_or_else(|| "-".to_string());
+    frame.render_widget(
+        Paragraph::new(sql)
+            .block(Block::bordered().title(" SQL "))
+            .wrap(Wrap { trim: false }),
+        sql_area,
+    );
+    frame.render_widget(
+        Paragraph::new("j/k: select | d: remove | Ctrl+S: execute all | Esc/q: cancel"),
+        help_area,
+    );
+}
+
+fn pending_edit_line(index: usize, edit: &PendingTableEdit, selected: bool) -> Line<'static> {
+    let style = if selected {
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+    };
+    let value = edit
+        .new_value
+        .as_deref()
+        .map(display_pending_value)
+        .unwrap_or_else(|| "NULL".to_string());
+    Line::from(vec![
+        Span::styled(
+            if selected { "> " } else { "  " },
+            Style::default().fg(Color::Cyan),
+        ),
+        Span::styled(format!("{:>2}. ", index + 1), style),
+        Span::styled(format!("{}.{}.", edit.database, edit.entity), style),
+        Span::styled(edit.field_name.clone(), style.add_modifier(Modifier::BOLD)),
+        Span::styled(format!(" ({})", edit.data_type), style.fg(Color::DarkGray)),
+        Span::styled(" = ", style),
+        Span::styled(value, style),
+    ])
+}
+
+fn display_pending_value(value: &str) -> String {
+    if value.is_empty() {
+        "[EMPTY]".to_string()
+    } else {
+        truncate(value, 42)
+    }
+}
+
+fn pending_edit_display_value(edit: &PendingTableEdit) -> String {
+    edit.new_value
+        .as_deref()
+        .map(table_display_value)
+        .unwrap_or_else(|| "[NULL]".to_string())
+}
+
+fn modal_scroll_start(selected: usize, visible_rows: usize) -> usize {
+    if visible_rows == 0 || selected < visible_rows {
+        0
+    } else {
+        selected + 1 - visible_rows
+    }
 }
 
 fn render_table_columns_modal(frame: &mut Frame, form: &TableColumnsForm) {

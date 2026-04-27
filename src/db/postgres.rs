@@ -296,6 +296,24 @@ impl DatabaseDriver for PostgresDriver {
             Ok(count)
         })
     }
+
+    fn execute_queries<'a>(
+        &'a self,
+        connection: &'a Connection,
+        database: &'a str,
+        queries: &'a [String],
+    ) -> super::DriverFuture<'a> {
+        Box::pin(async move {
+            let mut connection = connect(connection, Some(database)).await?;
+            for query in queries {
+                sqlx::query(query)
+                    .execute(&mut connection)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            connection.close().await.map_err(|error| error.to_string())
+        })
+    }
 }
 
 fn quote_identifier(value: &str) -> String {

@@ -29,6 +29,7 @@ pub struct DatabaseViewState {
     pub table_columns_changed: bool,
     pub table_filter: String,
     pub table_sort: String,
+    pub pending_edits: Vec<PendingTableEdit>,
     pub databases: Vec<DatabaseNode>,
     pub selected_row: usize,
 }
@@ -119,6 +120,39 @@ pub struct TableQueryForm {
     pub completion_selected: usize,
 }
 
+#[derive(Debug, Clone)]
+pub struct CellEditForm {
+    pub database: String,
+    pub entity: String,
+    pub field_name: String,
+    pub data_type: String,
+    pub value: String,
+    pub cursor: usize,
+    pub null_value: bool,
+    pub row_index: usize,
+    pub column_index: usize,
+    pub pk_values: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PendingTableEdit {
+    pub database: String,
+    pub entity: String,
+    pub field_name: String,
+    pub data_type: String,
+    pub row_index: usize,
+    pub column_index: usize,
+    pub new_value: Option<String>,
+    pub pk_values: Vec<(String, String)>,
+    pub sql: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PendingTableEditsForm {
+    pub edits: Vec<PendingTableEdit>,
+    pub selected: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DatabaseRow {
     Database(usize),
@@ -154,6 +188,7 @@ impl DatabaseViewState {
             table_columns_changed: false,
             table_filter: String::new(),
             table_sort: String::new(),
+            pending_edits: Vec::new(),
             databases: databases
                 .into_iter()
                 .map(|name| DatabaseNode {
@@ -624,6 +659,41 @@ impl TableQueryForm {
             columns,
             completion_open: false,
             completion_selected: 0,
+        }
+    }
+}
+
+impl PendingTableEditsForm {
+    pub fn new(edits: Vec<PendingTableEdit>) -> Self {
+        Self { edits, selected: 0 }
+    }
+
+    pub fn select_next(&mut self) {
+        if self.edits.is_empty() {
+            self.selected = 0;
+        } else {
+            self.selected = (self.selected + 1) % self.edits.len();
+        }
+    }
+
+    pub fn select_previous(&mut self) {
+        if self.edits.is_empty() {
+            self.selected = 0;
+        } else if self.selected == 0 {
+            self.selected = self.edits.len() - 1;
+        } else {
+            self.selected -= 1;
+        }
+    }
+
+    pub fn remove_selected(&mut self) {
+        if self.edits.is_empty() {
+            self.selected = 0;
+            return;
+        }
+        self.edits.remove(self.selected);
+        if self.selected >= self.edits.len() {
+            self.selected = self.edits.len().saturating_sub(1);
         }
     }
 }

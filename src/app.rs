@@ -9,13 +9,13 @@ use crate::{
     connection_form::{FormAction, NewConnectionForm},
     connections::{Connection, load_connections, save_connections},
     database_view::{
-        DatabaseFocus, DatabaseRow, DatabaseViewState, DatabaseVisibilityForm, LeftTab,
-        SelectedEntity, TableColumnsForm, TablePropertiesTab, TableQueryFocus, TableQueryForm,
-        WorkspaceTab,
+        CellEditForm, DatabaseFocus, DatabaseRow, DatabaseViewState, DatabaseVisibilityForm,
+        LeftTab, PendingTableEdit, PendingTableEditsForm, SelectedEntity, TableColumnsForm,
+        TablePropertiesTab, TableQueryFocus, TableQueryForm, WorkspaceTab,
     },
     db::{
-        TableColumn, TableData, list_databases, list_entities, table_count, table_data,
-        table_properties, test_connection,
+        TableColumn, TableData, execute_queries, list_databases, list_entities, table_count,
+        table_data, table_properties, test_connection,
     },
     notifications::Notifications,
     settings::{ProjectSettings, TableSettings, save_settings},
@@ -72,6 +72,8 @@ pub enum Modal {
     DatabaseVisibility(DatabaseVisibilityForm),
     TableColumns(TableColumnsForm),
     TableQuery(TableQueryForm),
+    CellEdit(CellEditForm),
+    PendingTableEdits(PendingTableEditsForm),
     TableLimitInput {
         value: String,
         cursor: usize,
@@ -369,6 +371,19 @@ impl App {
             {
                 self.open_selected_cell_details(state);
             }
+            KeyCode::Char('e')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.open_cell_edit_modal(state);
+            }
+            KeyCode::Char('a')
+                if key.modifiers.contains(KeyModifiers::CONTROL)
+                    && state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.open_pending_table_edits_modal(state);
+            }
             KeyCode::Char('v')
                 if state.focus == DatabaseFocus::WorkspaceBody
                     && state.workspace_tab == WorkspaceTab::Data =>
@@ -526,6 +541,10 @@ impl App {
             }
             Modal::TableColumns(mut form) => self.handle_table_columns_key(&mut form, key),
             Modal::TableQuery(mut form) => self.handle_table_query_key(&mut form, key).await,
+            Modal::CellEdit(mut form) => self.handle_cell_edit_key(&mut form, key),
+            Modal::PendingTableEdits(mut form) => {
+                self.handle_pending_table_edits_key(&mut form, key).await
+            }
             Modal::TableLimitInput { value, cursor } => {
                 self.handle_table_limit_input_key(value, cursor, key).await
             }
@@ -930,6 +949,173 @@ impl App {
                     scroll_y,
                     json_mode,
                 });
+            }
+        }
+    }
+
+    fn handle_cell_edit_key(&mut self, form: &mut CellEditForm, key: KeyEvent) {
+        form.cursor = clamp_char_boundary(&form.value, form.cursor);
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {}
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                form.null_value = true;
+                self.modal = Some(Modal::CellEdit(form.clone()));
+            }
+            KeyCode::Enter => self.queue_cell_edit(form),
+            KeyCode::Left => {
+                form.cursor = previous_char_boundary(&form.value, form.cursor);
+                self.modal = Some(Modal::CellEdit(form.clone()));
+            }
+            KeyCode::Right => {
+                form.cursor = next_char_boundary(&form.value, form.cursor);
+                self.modal = Some(Modal::CellEdit(form.clone()));
+            }
+            KeyCode::Home => {
+                form.cursor = 0;
+                self.modal = Some(Modal::CellEdit(form.clone()));
+            }
+            KeyCode::End => {
+                form.cursor = form.value.len();
+                self.modal = Some(Modal::CellEdit(form.clone()));
+            }
+            KeyCode::Backspace => {
+                form.null_value = false;
+                if form.cursor > 0 {
+                    let previous = previous_char_boundary(&form.value, form.cursor);
+                    form.value.drain(previous..form.cursor);
+                    form.cursor = previous;
+                }
+                self.modal = Some(Modal::CellEdit(form.clone()));
+            }
+            KeyCode::Delete => {
+                form.null_value = false;
+                if form.cursor < form.value.len() {
+                    let next = next_char_boundary(&form.value, form.cursor);
+                    form.value.drain(form.cursor..next);
+                }
+                self.modal = Some(Modal::CellEdit(form.clone()));
+            }
+            KeyCode::Char(char)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                form.null_value = false;
+                form.value.insert(form.cursor, char);
+                form.cursor += char.len_utf8();
+                self.modal = Some(Modal::CellEdit(form.clone()));
+            }
+            _ => self.modal = Some(Modal::CellEdit(form.clone())),
+        }
+    }
+
+    async fn handle_pending_table_edits_key(
+        &mut self,
+        form: &mut PendingTableEditsForm,
+        key: KeyEvent,
+    ) {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {}
+            KeyCode::Char('j') | KeyCode::Down => {
+                form.select_next();
+                self.modal = Some(Modal::PendingTableEdits(form.clone()));
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                form.select_previous();
+                self.modal = Some(Modal::PendingTableEdits(form.clone()));
+            }
+            KeyCode::Char('d') => {
+                form.remove_selected();
+                if let View::Database(state) = &mut self.view {
+                    state.pending_edits = form.edits.clone();
+                }
+                if form.edits.is_empty() {
+                    self.notify("all pending edits removed");
+                } else {
+                    self.modal = Some(Modal::PendingTableEdits(form.clone()));
+                }
+            }
+            KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.apply_pending_table_edits(form).await;
+            }
+            _ => self.modal = Some(Modal::PendingTableEdits(form.clone())),
+        }
+    }
+
+    fn queue_cell_edit(&mut self, form: &CellEditForm) {
+        let sql = build_update_sql(
+            self.current_driver_name(),
+            &form.entity,
+            &form.field_name,
+            if form.null_value {
+                None
+            } else {
+                Some(form.value.as_str())
+            },
+            &form.pk_values,
+        );
+        let edit = PendingTableEdit {
+            database: form.database.clone(),
+            entity: form.entity.clone(),
+            field_name: form.field_name.clone(),
+            data_type: form.data_type.clone(),
+            row_index: form.row_index,
+            column_index: form.column_index,
+            new_value: (!form.null_value).then(|| form.value.clone()),
+            pk_values: form.pk_values.clone(),
+            sql,
+        };
+        if let View::Database(state) = &mut self.view {
+            state.pending_edits.retain(|pending| {
+                !(pending.database == edit.database
+                    && pending.entity == edit.entity
+                    && pending.field_name == edit.field_name
+                    && pending.pk_values == edit.pk_values)
+            });
+            state.pending_edits.push(edit);
+        }
+        self.notify_success("cell edit queued");
+    }
+
+    async fn apply_pending_table_edits(&mut self, form: &PendingTableEditsForm) {
+        if form.edits.is_empty() {
+            self.notify("no pending edits to apply");
+            return;
+        }
+        let View::Database(mut state) = std::mem::replace(&mut self.view, View::Connections) else {
+            return;
+        };
+        let mut grouped_queries = Vec::<(String, Vec<String>)>::new();
+        for edit in &form.edits {
+            if let Some((_, queries)) = grouped_queries
+                .iter_mut()
+                .find(|(database, _)| database == &edit.database)
+            {
+                queries.push(edit.sql.clone());
+            } else {
+                grouped_queries.push((edit.database.clone(), vec![edit.sql.clone()]));
+            }
+        }
+        let total = grouped_queries
+            .iter()
+            .map(|(_, queries)| queries.len())
+            .sum::<usize>();
+        let mut result = Ok(());
+        for (database, queries) in &grouped_queries {
+            if let Err(error) = execute_queries(&state.connection, database, queries).await {
+                result = Err(error);
+                break;
+            }
+        }
+        match result {
+            Ok(()) => {
+                state.pending_edits.clear();
+                self.notify_success(format!("applied {total} table edits"));
+                self.refresh_selected_table(state).await;
+            }
+            Err(error) => {
+                self.notify_error(format!("failed to apply table edits: {error}"));
+                self.view = View::Database(state);
+                self.modal = Some(Modal::PendingTableEdits(form.clone()));
             }
         }
     }
@@ -1592,6 +1778,98 @@ impl App {
         });
     }
 
+    fn open_cell_edit_modal(&mut self, state: DatabaseViewState) {
+        let Some(entity) = state.selected_entity.clone() else {
+            self.notify_error("no table selected");
+            self.view = View::Database(state);
+            return;
+        };
+        if entity.kind != crate::db::DatabaseEntityKind::Table {
+            self.notify_error("only tables can be edited");
+            self.view = View::Database(state);
+            return;
+        }
+        let Some(data) = &state.selected_table_data else {
+            self.notify_error("no table data loaded");
+            self.view = View::Database(state);
+            return;
+        };
+        let Some(properties) = &state.selected_table_properties else {
+            self.notify_error("table properties are not loaded");
+            self.view = View::Database(state);
+            return;
+        };
+        let Some(field_name) = data.columns.get(state.selected_data_column).cloned() else {
+            self.notify_error("no cell selected");
+            self.view = View::Database(state);
+            return;
+        };
+        let Some(row) = data.rows.get(state.selected_data_row) else {
+            self.notify_error("selected row is outside loaded data");
+            self.view = View::Database(state);
+            return;
+        };
+        let pk_columns = properties
+            .columns
+            .iter()
+            .filter(|column| column.primary_key)
+            .map(|column| column.name.clone())
+            .collect::<Vec<_>>();
+        if pk_columns.is_empty() {
+            self.notify_error("table edit requires a primary key");
+            self.view = View::Database(state);
+            return;
+        }
+        let Some(pk_values) = row_pk_values(data, row, &pk_columns) else {
+            self.notify_error("primary key columns must be visible in loaded data");
+            self.view = View::Database(state);
+            return;
+        };
+        if pk_values.iter().any(|(_, value)| value == "[NULL]") {
+            self.notify_error("cannot edit rows with NULL primary key values");
+            self.view = View::Database(state);
+            return;
+        }
+        let value = row
+            .get(state.selected_data_column)
+            .cloned()
+            .unwrap_or_default();
+        let data_type = properties
+            .columns
+            .iter()
+            .find(|column| column.name == field_name)
+            .map(|column| column.data_type.clone())
+            .unwrap_or_else(|| "unknown".to_string());
+        let cursor = value.len();
+        let row_index = data.offset + state.selected_data_row;
+        let column_index = state.selected_data_column;
+
+        self.view = View::Database(state);
+        self.modal = Some(Modal::CellEdit(CellEditForm {
+            database: entity.database,
+            entity: entity.name,
+            field_name,
+            data_type,
+            value,
+            cursor,
+            null_value: false,
+            row_index,
+            column_index,
+            pk_values,
+        }));
+    }
+
+    fn open_pending_table_edits_modal(&mut self, state: DatabaseViewState) {
+        if state.pending_edits.is_empty() {
+            self.notify("no pending table edits");
+            self.view = View::Database(state);
+            return;
+        }
+        let form = PendingTableEditsForm::new(state.pending_edits.clone());
+        self.view = View::Database(state);
+        self.modal = Some(Modal::PendingTableEdits(form));
+    }
+
     fn open_table_columns_modal(&mut self, state: DatabaseViewState) {
         let Some(data) = &state.selected_table_data else {
             self.notify_error("no table data loaded");
@@ -1817,6 +2095,13 @@ impl App {
             && !key.modifiers.contains(KeyModifiers::CONTROL)
             && !key.modifiers.contains(KeyModifiers::ALT)
     }
+
+    fn current_driver_name(&self) -> Option<&str> {
+        match &self.view {
+            View::Database(state) => state.connection.driver.as_deref(),
+            View::Connections => None,
+        }
+    }
 }
 
 fn clamp_page_offset(offset: usize, limit: usize, count: usize) -> usize {
@@ -1835,6 +2120,91 @@ fn display_cell_value(value: &str) -> String {
     } else {
         value.to_string()
     }
+}
+
+fn clamp_char_boundary(value: &str, cursor: usize) -> usize {
+    let mut cursor = cursor.min(value.len());
+    while cursor > 0 && !value.is_char_boundary(cursor) {
+        cursor -= 1;
+    }
+    cursor
+}
+
+fn previous_char_boundary(value: &str, cursor: usize) -> usize {
+    let cursor = clamp_char_boundary(value, cursor);
+    value[..cursor]
+        .char_indices()
+        .next_back()
+        .map(|(index, _)| index)
+        .unwrap_or(0)
+}
+
+fn next_char_boundary(value: &str, cursor: usize) -> usize {
+    let cursor = clamp_char_boundary(value, cursor);
+    if cursor >= value.len() {
+        return value.len();
+    }
+    value[cursor..]
+        .char_indices()
+        .nth(1)
+        .map(|(offset, _)| cursor + offset)
+        .unwrap_or(value.len())
+}
+
+fn row_pk_values(
+    data: &TableData,
+    row: &[String],
+    pk_columns: &[String],
+) -> Option<Vec<(String, String)>> {
+    pk_columns
+        .iter()
+        .map(|column| {
+            let index = data.columns.iter().position(|known| known == column)?;
+            let value = row.get(index)?.clone();
+            Some((column.clone(), value))
+        })
+        .collect()
+}
+
+fn build_update_sql(
+    driver: Option<&str>,
+    table: &str,
+    column: &str,
+    new_value: Option<&str>,
+    pk_values: &[(String, String)],
+) -> String {
+    let set_value = new_value
+        .map(sql_literal)
+        .unwrap_or_else(|| "NULL".to_string());
+    let where_clause = pk_values
+        .iter()
+        .map(|(column, value)| {
+            format!(
+                "{} = {}",
+                quote_identifier_for_driver(driver, column),
+                sql_literal(value)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    format!(
+        "UPDATE {} SET {} = {} WHERE {}",
+        quote_identifier_for_driver(driver, table),
+        quote_identifier_for_driver(driver, column),
+        set_value,
+        where_clause
+    )
+}
+
+fn quote_identifier_for_driver(driver: Option<&str>, value: &str) -> String {
+    match driver {
+        Some("mysql" | "mariadb") => format!("`{}`", value.replace('`', "``")),
+        _ => format!("\"{}\"", value.replace('"', "\"\"")),
+    }
+}
+
+fn sql_literal(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
 }
 
 fn normalize_column_order(order: Vec<String>, columns: &[String]) -> Vec<String> {

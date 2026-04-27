@@ -42,6 +42,12 @@ pub trait DatabaseDriver {
         entity: &'a DatabaseEntity,
         filter: &'a str,
     ) -> MetadataFuture<'a, usize>;
+    fn execute_queries<'a>(
+        &'a self,
+        connection: &'a Connection,
+        database: &'a str,
+        queries: &'a [String],
+    ) -> DriverFuture<'a>;
 }
 
 pub(super) type MetadataFuture<'a, T> =
@@ -186,6 +192,18 @@ pub async fn table_count(
     let driver = driver_for_connection(connection)?;
     driver
         .table_count(connection, database, entity, filter)
+        .await
+        .map_err(short_error)
+}
+
+pub async fn execute_queries(
+    connection: &Connection,
+    database: &str,
+    queries: &[String],
+) -> Result<(), String> {
+    let driver = driver_for_connection(connection)?;
+    driver
+        .execute_queries(connection, database, queries)
         .await
         .map_err(short_error)
 }

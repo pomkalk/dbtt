@@ -263,6 +263,27 @@ impl DatabaseDriver for SqliteDriver {
             Ok(count)
         })
     }
+
+    fn execute_queries<'a>(
+        &'a self,
+        connection: &'a Connection,
+        _database: &'a str,
+        queries: &'a [String],
+    ) -> super::DriverFuture<'a> {
+        Box::pin(async move {
+            let url = sqlite_url(connection)?;
+            let mut connection = SqliteConnection::connect(&url)
+                .await
+                .map_err(|error| error.to_string())?;
+            for query in queries {
+                sqlx::query(query)
+                    .execute(&mut connection)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            connection.close().await.map_err(|error| error.to_string())
+        })
+    }
 }
 
 fn sqlite_url(connection: &Connection) -> Result<String, String> {

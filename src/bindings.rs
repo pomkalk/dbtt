@@ -113,6 +113,18 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "inspect selected cell",
     },
     Binding {
+        keys: "e",
+        description: "edit selected cell",
+    },
+    Binding {
+        keys: "Ctrl+A",
+        description: "show pending table edits",
+    },
+    Binding {
+        keys: "Ctrl+S",
+        description: "execute pending table edits",
+    },
+    Binding {
         keys: "v/V",
         description: "configure/reset table columns",
     },
