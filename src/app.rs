@@ -683,12 +683,27 @@ impl App {
 
     async fn handle_table_query_key(&mut self, form: &mut TableQueryForm, key: KeyEvent) {
         match key.code {
+            KeyCode::Esc if form.completion_open => {
+                form.completion_open = false;
+                self.modal = Some(Modal::TableQuery(form.clone()));
+            }
             KeyCode::Esc | KeyCode::Char('q') => {}
             KeyCode::Tab | KeyCode::BackTab => {
+                if form.completion_open {
+                    apply_selected_table_query_completion(form);
+                    self.modal = Some(Modal::TableQuery(form.clone()));
+                    return;
+                }
                 form.focus = match form.focus {
                     TableQueryFocus::Filter => TableQueryFocus::Sort,
                     TableQueryFocus::Sort => TableQueryFocus::Filter,
                 };
+                form.completion_open = false;
+                form.completion_selected = 0;
+                self.modal = Some(Modal::TableQuery(form.clone()));
+            }
+            KeyCode::Enter if form.completion_open => {
+                apply_selected_table_query_completion(form);
                 self.modal = Some(Modal::TableQuery(form.clone()));
             }
             KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => {
@@ -710,11 +725,16 @@ impl App {
                     .await;
             }
             KeyCode::Char('n') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                apply_table_query_completion(form);
+                select_next_table_query_completion(form);
+                self.modal = Some(Modal::TableQuery(form.clone()));
+            }
+            KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                select_previous_table_query_completion(form);
                 self.modal = Some(Modal::TableQuery(form.clone()));
             }
             _ => {
                 edit_table_query_form(form, key);
+                update_table_query_completion(form);
                 self.modal = Some(Modal::TableQuery(form.clone()));
             }
         }
@@ -1828,8 +1848,9 @@ fn edit_table_query_form(form: &mut TableQueryForm, key: KeyEvent) {
     }
 }
 
-fn apply_table_query_completion(form: &mut TableQueryForm) {
-    let Some(suggestion) = table_query_suggestions(form).first().cloned() else {
+fn apply_selected_table_query_completion(form: &mut TableQueryForm) {
+    let suggestions = table_query_suggestions(form);
+    let Some(suggestion) = suggestions.get(form.completion_selected).cloned() else {
         return;
     };
     let (value, cursor) = match form.focus {
@@ -1839,6 +1860,56 @@ fn apply_table_query_completion(form: &mut TableQueryForm) {
     let start = token_start(value, *cursor);
     value.replace_range(start..*cursor, &suggestion);
     *cursor = start + suggestion.len();
+    form.completion_open = false;
+    form.completion_selected = 0;
+}
+
+fn select_next_table_query_completion(form: &mut TableQueryForm) {
+    let suggestions = table_query_suggestions(form);
+    if suggestions.is_empty() {
+        form.completion_open = false;
+        form.completion_selected = 0;
+        return;
+    }
+    if !form.completion_open {
+        form.completion_open = true;
+        form.completion_selected = 0;
+        return;
+    }
+    form.completion_open = true;
+    form.completion_selected = if form.completion_selected + 1 >= suggestions.len() {
+        0
+    } else {
+        form.completion_selected + 1
+    };
+}
+
+fn select_previous_table_query_completion(form: &mut TableQueryForm) {
+    let suggestions = table_query_suggestions(form);
+    if suggestions.is_empty() {
+        form.completion_open = false;
+        form.completion_selected = 0;
+        return;
+    }
+    if !form.completion_open {
+        form.completion_open = true;
+        form.completion_selected = 0;
+        return;
+    }
+    form.completion_open = true;
+    form.completion_selected = if form.completion_selected == 0 {
+        suggestions.len() - 1
+    } else {
+        form.completion_selected - 1
+    };
+}
+
+fn update_table_query_completion(form: &mut TableQueryForm) {
+    let suggestions = table_query_suggestions(form);
+    form.completion_open = !current_token_for_form(form).is_empty() && !suggestions.is_empty();
+    form.completion_selected = form
+        .completion_selected
+        .min(suggestions.len().saturating_sub(1));
 }
 
 fn table_query_suggestions(form: &TableQueryForm) -> Vec<String> {
@@ -1853,6 +1924,14 @@ fn table_query_suggestions(form: &TableQueryForm) -> Vec<String> {
         .take(6)
         .cloned()
         .collect()
+}
+
+fn current_token_for_form(form: &TableQueryForm) -> String {
+    let (value, cursor) = match form.focus {
+        TableQueryFocus::Filter => (&form.filter, form.filter_cursor),
+        TableQueryFocus::Sort => (&form.sort, form.sort_cursor),
+    };
+    current_token(value, cursor)
 }
 
 fn current_token(value: &str, cursor: usize) -> String {

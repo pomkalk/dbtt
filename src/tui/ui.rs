@@ -1056,28 +1056,12 @@ fn render_table_query_modal(frame: &mut Frame, form: &TableQueryForm) {
         sort_area,
     );
 
-    let suggestions = table_query_suggestions_for_render(form);
-    let suggestion_line = if suggestions.is_empty() {
-        Line::from("No column suggestions.")
-    } else {
-        Line::from(vec![
-            Span::styled("Columns: ", Style::default().fg(Color::DarkGray)),
-            Span::raw(suggestions.join("  ")),
-            Span::styled("  Ctrl+N: complete", Style::default().fg(Color::DarkGray)),
-        ])
-    };
-    frame.render_widget(
-        Paragraph::new(vec![
-            suggestion_line,
-            Line::from("Examples: status = 'active' AND amount > 10"),
-            Line::from("Sort: created_at DESC, id ASC"),
-        ])
-        .block(Block::bordered().title(" Autocomplete ")),
-        suggestions_area,
-    );
+    render_table_query_completion(frame, form, suggestions_area);
 
     frame.render_widget(
-        Paragraph::new("Tab: field | Ctrl+S: apply | Enter: newline in filter | Esc/q: cancel"),
+        Paragraph::new(
+            "Tab: field/accept | Ctrl+N/P: completion | Ctrl+S: apply | Enter: newline/accept | Esc/q: cancel",
+        ),
         help_area,
     );
 
@@ -1098,6 +1082,61 @@ fn render_table_query_modal(frame: &mut Frame, form: &TableQueryForm) {
         cursor_area.x + 1 + cursor_x,
         cursor_area.y + 1 + cursor_y,
     ));
+}
+
+fn render_table_query_completion(frame: &mut Frame, form: &TableQueryForm, area: Rect) {
+    let suggestions = table_query_suggestions_for_render(form);
+    if form.completion_open && !suggestions.is_empty() {
+        let lines = suggestions
+            .iter()
+            .enumerate()
+            .map(|(index, suggestion)| {
+                let selected = index == form.completion_selected.min(suggestions.len() - 1);
+                let style = if selected {
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default()
+                };
+                Line::from(vec![
+                    Span::styled(
+                        if selected { "> " } else { "  " },
+                        Style::default().fg(Color::Cyan),
+                    ),
+                    Span::styled(suggestion.clone(), style),
+                ])
+            })
+            .collect::<Vec<_>>();
+        frame.render_widget(Clear, area);
+        frame.render_widget(
+            Paragraph::new(lines)
+                .block(Block::bordered().title(" Completion "))
+                .wrap(Wrap { trim: false }),
+            area,
+        );
+        return;
+    }
+
+    let suggestion_line = if suggestions.is_empty() {
+        Line::from("Type a column prefix to show completion.")
+    } else {
+        Line::from(vec![
+            Span::styled("Columns: ", Style::default().fg(Color::DarkGray)),
+            Span::raw(suggestions.join("  ")),
+            Span::styled("  Ctrl+N: open", Style::default().fg(Color::DarkGray)),
+        ])
+    };
+    frame.render_widget(
+        Paragraph::new(vec![
+            suggestion_line,
+            Line::from("Examples: status = 'active' AND amount > 10"),
+            Line::from("Sort: created_at DESC, id ASC"),
+        ])
+        .block(Block::bordered().title(" Autocomplete ")),
+        area,
+    );
 }
 
 fn render_table_limit_modal(frame: &mut Frame, value: &str, cursor: usize) {

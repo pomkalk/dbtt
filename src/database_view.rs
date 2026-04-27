@@ -113,6 +113,8 @@ pub struct TableQueryForm {
     pub sort_cursor: usize,
     pub focus: TableQueryFocus,
     pub columns: Vec<String>,
+    pub completion_open: bool,
+    pub completion_selected: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -616,6 +618,8 @@ impl TableQueryForm {
             sort,
             focus: TableQueryFocus::Filter,
             columns,
+            completion_open: false,
+            completion_selected: 0,
         }
     }
 }
