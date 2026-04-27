@@ -121,7 +121,7 @@ fn render_database(frame: &mut Frame, app: &App, area: Rect, connection_name: &s
 fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
     let bindings = match app.view {
         View::Connections => {
-            "j/k: select | c/Enter: connect | n: new | e: edit | d: delete | h: help | Q: quit"
+            "j/k: select | c/Enter: connect | n: new | e: edit | i: info | d: delete | h: help | Q: quit"
         }
         View::Database { .. } => "Esc: connections | h: help | Q: quit",
     };
@@ -159,8 +159,78 @@ fn render_modal(frame: &mut Frame, modal: &Modal) {
                 .wrap(Wrap { trim: true });
             frame.render_widget(paragraph, area);
         }
+        Modal::ConnectionInfo { connection } => render_connection_info_modal(frame, connection),
         Modal::NewConnection(form) => render_new_connection_modal(frame, form),
     }
+}
+
+fn render_connection_info_modal(frame: &mut Frame, connection: &Connection) {
+    let area = centered_rect(64, 58, frame.area());
+    frame.render_widget(Clear, area);
+
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("Name: ", Style::default().add_modifier(Modifier::BOLD)),
+            Span::raw(connection.name.clone()),
+        ]),
+        Line::from(vec![
+            Span::styled("ID: ", Style::default().add_modifier(Modifier::BOLD)),
+            Span::raw(connection.id.clone()),
+        ]),
+        info_line("Driver", connection.driver.as_deref()),
+        info_line("Database", connection.database.as_deref()),
+        info_line("Host", connection.host.as_deref()),
+        info_line(
+            "Port",
+            connection.port.map(|port| port.to_string()).as_deref(),
+        ),
+        info_line("User", connection.user.as_deref()),
+        secret_line("Password", connection.password.as_deref()),
+        info_line(
+            "Connect timeout ms",
+            connection
+                .connect_timeout_ms
+                .map(|timeout| timeout.to_string())
+                .as_deref(),
+        ),
+        Line::from(""),
+        Line::from(Span::styled(
+            "SSH",
+            Style::default().add_modifier(Modifier::BOLD),
+        )),
+        info_line(
+            "Enabled",
+            Some(if connection.use_ssh { "yes" } else { "no" }),
+        ),
+        info_line("Auth", connection.ssh_auth.as_deref()),
+        info_line("Host", connection.ssh_host.as_deref()),
+        info_line(
+            "Port",
+            connection.ssh_port.map(|port| port.to_string()).as_deref(),
+        ),
+        info_line("User", connection.ssh_user.as_deref()),
+        secret_line("SSH password", connection.ssh_password.as_deref()),
+        info_line("Private key", connection.ssh_private_key_path.as_deref()),
+        secret_line(
+            "Key passphrase",
+            connection.ssh_private_key_passphrase.as_deref(),
+        ),
+        info_line(
+            "Local forward port",
+            connection
+                .local_forward_port
+                .map(|port| port.to_string())
+                .as_deref(),
+        ),
+    ];
+
+    lines.push(Line::from(""));
+    lines.push(Line::from("Esc/Enter: close | h: help"));
+
+    let paragraph = Paragraph::new(lines)
+        .block(Block::bordered().title(" Connection info "))
+        .wrap(Wrap { trim: true });
+    frame.render_widget(paragraph, area);
 }
 
 fn render_new_connection_modal(frame: &mut Frame, form: &NewConnectionForm) {
@@ -528,6 +598,31 @@ fn field_line(label: impl Into<String>, value: impl Into<String>, focused: bool)
     Line::from(vec![
         Span::styled(format!("{marker} {:<22}", label.into()), style),
         Span::raw(value.into()),
+    ])
+}
+
+fn info_line(label: &'static str, value: Option<&str>) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(
+            format!("{label}: "),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(value.unwrap_or("-").to_string()),
+    ])
+}
+
+fn secret_line(label: &'static str, value: Option<&str>) -> Line<'static> {
+    let value = value
+        .filter(|value| !value.is_empty())
+        .map(masked_value)
+        .unwrap_or_else(|| "-".to_string());
+
+    Line::from(vec![
+        Span::styled(
+            format!("{label}: "),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(value),
     ])
 }
 

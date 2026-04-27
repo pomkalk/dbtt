@@ -8,6 +8,7 @@ pub enum Action {
     NewConnection,
     EditConnection,
     Connect,
+    ShowInfo,
     ToggleHelp,
     Confirm,
     Cancel,
@@ -37,6 +38,10 @@ pub const CONNECTIONS_BINDINGS: &[Binding] = &[
     Binding {
         keys: "e",
         description: "edit selected",
+    },
+    Binding {
+        keys: "i",
+        description: "show connection info",
     },
     Binding {
         keys: "d",
@@ -132,6 +137,7 @@ pub fn action_for_key(key: KeyEvent) -> Action {
         KeyCode::Char('d') => Action::Delete,
         KeyCode::Char('n') => Action::NewConnection,
         KeyCode::Char('e') => Action::EditConnection,
+        KeyCode::Char('i') => Action::ShowInfo,
         KeyCode::Char('c') | KeyCode::Enter => Action::Connect,
         KeyCode::Char('h') => Action::ToggleHelp,
         KeyCode::Char('y') => Action::Confirm,

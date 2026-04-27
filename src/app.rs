@@ -33,6 +33,9 @@ pub enum Modal {
         connection_id: String,
         connection_name: String,
     },
+    ConnectionInfo {
+        connection: Connection,
+    },
     NewConnection(NewConnectionForm),
 }
 
@@ -91,6 +94,7 @@ impl App {
                     .unwrap_or_else(|| "no connection selected to edit".to_string());
                 self.notify(message);
             }
+            Action::ShowInfo => self.show_selected_connection_info(),
             Action::Connect => self.open_selected_connection(),
             Action::ToggleHelp => self.show_help = true,
             Action::Quit => self.should_quit = true,
@@ -115,7 +119,20 @@ impl App {
             } => {
                 self.handle_delete_modal_key(connection_id, connection_name, key);
             }
+            Modal::ConnectionInfo { connection } => self.handle_info_modal_key(connection, key),
             Modal::NewConnection(mut form) => self.handle_new_connection_form_key(&mut form, key),
+        }
+    }
+
+    fn handle_info_modal_key(&mut self, connection: Connection, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc | KeyCode::Enter => {}
+            KeyCode::Char('h') => {
+                self.modal = Some(Modal::ConnectionInfo { connection });
+                self.show_help = true;
+            }
+            KeyCode::Char('Q') => self.should_quit = true,
+            _ => self.modal = Some(Modal::ConnectionInfo { connection }),
         }
     }
 
@@ -240,6 +257,17 @@ impl App {
                 });
             }
             None => self.notify("no connection selected to delete"),
+        }
+    }
+
+    fn show_selected_connection_info(&mut self) {
+        match self.selected_connection() {
+            Some(connection) => {
+                self.modal = Some(Modal::ConnectionInfo {
+                    connection: connection.clone(),
+                });
+            }
+            None => self.notify("no connection selected to show info"),
         }
     }
 
