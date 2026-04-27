@@ -129,6 +129,11 @@ impl App {
             return;
         };
 
+        if state.is_filtering_navigation {
+            self.handle_navigation_filter_key(state, key).await;
+            return;
+        }
+
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {}
             KeyCode::Char('h') => {
@@ -140,6 +145,13 @@ impl App {
                 state.focus = DatabaseFocus::Left;
                 state.left_tab = LeftTab::Db;
                 self.view = View::Database(state);
+            }
+            KeyCode::Char('f')
+                if key.modifiers.contains(KeyModifiers::CONTROL)
+                    && state.focus == DatabaseFocus::Left
+                    && state.left_tab == LeftTab::Db =>
+            {
+                self.start_navigation_filter(state).await;
             }
             KeyCode::Tab => {
                 state.focus = match state.focus {
@@ -209,6 +221,52 @@ impl App {
                 self.view = View::Database(state);
             }
         }
+    }
+
+    async fn handle_navigation_filter_key(&mut self, mut state: DatabaseViewState, key: KeyEvent) {
+        match key.code {
+            KeyCode::Enter | KeyCode::Esc => {
+                state.is_filtering_navigation = false;
+                state.selected_row = state.selected_row.min(state.rows().len().saturating_sub(1));
+            }
+            KeyCode::Backspace => {
+                state.navigation_filter.pop();
+                state.selected_row = 0;
+            }
+            KeyCode::Char(char)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                state.navigation_filter.push(char);
+                state.selected_row = 0;
+            }
+            _ => {}
+        }
+        self.view = View::Database(state);
+    }
+
+    async fn start_navigation_filter(&mut self, mut state: DatabaseViewState) {
+        for index in 0..state.databases.len() {
+            if state.databases[index].entities.is_some() {
+                continue;
+            }
+
+            let database_name = state.databases[index].name.clone();
+            match list_entities(&state.connection, &database_name).await {
+                Ok(entities) => state.databases[index].entities = Some(entities),
+                Err(error) => {
+                    self.notify_error(format!("failed to load database entities: {error}"));
+                    self.view = View::Database(state);
+                    return;
+                }
+            }
+        }
+
+        state.focus = DatabaseFocus::Left;
+        state.left_tab = LeftTab::Db;
+        state.is_filtering_navigation = true;
+        state.selected_row = 0;
+        self.view = View::Database(state);
     }
 
     async fn handle_modal_key(&mut self, modal: Modal, key: KeyEvent) {
@@ -643,18 +701,21 @@ impl App {
             | crate::database_view::DatabaseRow::ViewsGroup(index) => index,
             crate::database_view::DatabaseRow::Table(database_index, entity_index)
             | crate::database_view::DatabaseRow::View(database_index, entity_index) => {
-                if let Some(entity) = state.databases.get(database_index).and_then(|database| {
+                let selected_entity = state.databases.get(database_index).and_then(|database| {
                     database.entities.as_ref().and_then(|entities| {
-                        entities.get(entity_index).map(|entity| (database, entity))
+                        entities.get(entity_index).map(|entity| SelectedEntity {
+                            database: database.name.clone(),
+                            name: entity.name.clone(),
+                            kind: entity.kind,
+                        })
                     })
-                }) {
-                    state.selected_entity = Some(SelectedEntity {
-                        database: entity.0.name.clone(),
-                        name: entity.1.name.clone(),
-                        kind: entity.1.kind,
-                    });
+                });
+
+                if let Some(entity) = selected_entity {
+                    state.selected_entity = Some(entity);
                     state.workspace_tab = WorkspaceTab::Data;
                     state.focus = DatabaseFocus::WorkspaceTabs;
+                    state.reset_filter_and_reveal_entity(database_index, entity_index);
                 }
                 self.view = View::Database(state);
                 return;

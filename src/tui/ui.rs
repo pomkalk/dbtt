@@ -129,9 +129,14 @@ fn render_database_left(frame: &mut Frame, state: &DatabaseViewState, area: Rect
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let [tabs_area, list_area] =
-        Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(inner);
+    let [tabs_area, filter_area, list_area] = Layout::vertical([
+        Constraint::Length(2),
+        Constraint::Length(1),
+        Constraint::Min(0),
+    ])
+    .areas(inner);
     render_database_tabs(frame, state.left_tab, tabs_area);
+    render_navigation_filter(frame, state, filter_area);
 
     match state.left_tab {
         LeftTab::Db => render_database_tree(frame, state, list_area),
@@ -141,6 +146,44 @@ fn render_database_left(frame: &mut Frame, state: &DatabaseViewState, area: Rect
         LeftTab::Export => {
             render_empty_left_tab(frame, "Export is not implemented yet.", list_area)
         }
+    }
+}
+
+fn render_navigation_filter(frame: &mut Frame, state: &DatabaseViewState, area: Rect) {
+    if state.left_tab != LeftTab::Db {
+        frame.render_widget(Paragraph::new(""), area);
+        return;
+    }
+
+    let label_style = if state.is_filtering_navigation {
+        Style::default()
+            .fg(Color::Green)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(Color::DarkGray)
+    };
+    let value = if state.navigation_filter.is_empty() {
+        "<Ctrl+F filter>".to_string()
+    } else {
+        state.navigation_filter.clone()
+    };
+
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled("Filter: ", label_style),
+            Span::raw(value),
+        ])),
+        area,
+    );
+
+    if state.is_filtering_navigation {
+        let cursor_offset = "Filter: ".chars().count() + state.navigation_filter.chars().count();
+        frame.set_cursor_position(Position {
+            x: area
+                .x
+                .saturating_add(cursor_offset.min(area.width.saturating_sub(1) as usize) as u16),
+            y: area.y,
+        });
     }
 }
 
@@ -281,12 +324,30 @@ fn database_tree_line(state: &DatabaseViewState, row: DatabaseRow, focused: bool
     match row {
         DatabaseRow::Database(index) => {
             let database = &state.databases[index];
-            let icon = if database.expanded { "▾" } else { "▸" };
-            Line::from(Span::styled(format!("{icon} {}", database.name), style))
+            let icon = if database.expanded || !state.navigation_filter.is_empty() {
+                "▾"
+            } else {
+                "▸"
+            };
+            let database_style = if focused && state.focus == DatabaseFocus::Left {
+                style
+            } else if state
+                .selected_entity
+                .as_ref()
+                .is_some_and(|entity| entity.database == database.name)
+            {
+                connection_name_style(&state.connection.color).add_modifier(Modifier::BOLD)
+            } else {
+                style
+            };
+            Line::from(Span::styled(
+                format!("{icon} {}", database.name),
+                database_style,
+            ))
         }
         DatabaseRow::TablesGroup(database_index) => {
             let database = &state.databases[database_index];
-            let icon = if database.tables_expanded {
+            let icon = if database.tables_expanded || !state.navigation_filter.is_empty() {
                 "▾"
             } else {
                 "▸"
@@ -308,7 +369,7 @@ fn database_tree_line(state: &DatabaseViewState, row: DatabaseRow, focused: bool
         }
         DatabaseRow::ViewsGroup(database_index) => {
             let database = &state.databases[database_index];
-            let icon = if database.views_expanded {
+            let icon = if database.views_expanded || !state.navigation_filter.is_empty() {
                 "▾"
             } else {
                 "▸"
@@ -337,15 +398,29 @@ fn database_tree_line(state: &DatabaseViewState, row: DatabaseRow, focused: bool
             let name = entity
                 .map(|entity| entity.name.clone())
                 .unwrap_or_else(|| "<missing>".to_string());
-            let color = entity
-                .map(|entity| match entity.kind {
-                    DatabaseEntityKind::Table => Color::White,
-                    DatabaseEntityKind::View => Color::Magenta,
+            let is_active_entity = entity.is_some_and(|entity| {
+                state.selected_entity.as_ref().is_some_and(|selected| {
+                    selected.database == state.databases[database_index].name
+                        && selected.name == entity.name
+                        && selected.kind == entity.kind
                 })
-                .unwrap_or(Color::DarkGray);
+            });
+            let entity_style = if focused && state.focus == DatabaseFocus::Left {
+                style
+            } else if is_active_entity {
+                connection_name_style(&state.connection.color).add_modifier(Modifier::BOLD)
+            } else {
+                let color = entity
+                    .map(|entity| match entity.kind {
+                        DatabaseEntityKind::Table => Color::White,
+                        DatabaseEntityKind::View => Color::Magenta,
+                    })
+                    .unwrap_or(Color::DarkGray);
+                style.fg(color)
+            };
             Line::from(vec![
                 Span::raw("     ├─ "),
-                Span::styled(name, style.fg(color)),
+                Span::styled(name, entity_style),
             ])
         }
     }
@@ -408,7 +483,7 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
             "j/k: select | c/Enter: connect | n: new | e: edit | i: info | I: notifications | t: test | d: delete | h: help | q/Q: quit"
         }
         View::Database(_) => {
-            "Ctrl+O: table list | Tab: next view | Shift+Tab: previous view | 1/2: workspace tabs | j/k: move | Enter: open/select | v: visible DBs | q: connections | Q: quit"
+            "Ctrl+O: table list | Ctrl+F: filter | Tab: next view | Shift+Tab: previous view | 1/2: workspace tabs | j/k: move | Enter: open/select | v: visible DBs | q: connections | Q: quit"
         }
     };
 

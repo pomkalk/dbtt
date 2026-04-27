@@ -5,6 +5,8 @@ pub struct DatabaseViewState {
     pub connection: Connection,
     pub focus: DatabaseFocus,
     pub left_tab: LeftTab,
+    pub navigation_filter: String,
+    pub is_filtering_navigation: bool,
     pub workspace_tab: WorkspaceTab,
     pub selected_entity: Option<SelectedEntity>,
     pub databases: Vec<DatabaseNode>,
@@ -75,6 +77,8 @@ impl DatabaseViewState {
             connection,
             focus: DatabaseFocus::Left,
             left_tab: LeftTab::Db,
+            navigation_filter: String::new(),
+            is_filtering_navigation: false,
             workspace_tab: WorkspaceTab::Data,
             selected_entity: None,
             databases: databases
@@ -92,6 +96,10 @@ impl DatabaseViewState {
     }
 
     pub fn rows(&self) -> Vec<DatabaseRow> {
+        if !self.navigation_filter.is_empty() {
+            return self.filtered_rows();
+        }
+
         let mut rows = Vec::new();
         for (database_index, database) in self.databases.iter().enumerate() {
             rows.push(DatabaseRow::Database(database_index));
@@ -136,6 +144,58 @@ impl DatabaseViewState {
         rows
     }
 
+    fn filtered_rows(&self) -> Vec<DatabaseRow> {
+        let filter = self.navigation_filter.to_lowercase();
+        let mut rows = Vec::new();
+
+        for (database_index, database) in self.databases.iter().enumerate() {
+            let database_matches = database.name.to_lowercase().contains(&filter);
+            let entities = database.entities.as_deref().unwrap_or(&[]);
+            let matching_tables = entities
+                .iter()
+                .enumerate()
+                .filter(|(_, entity)| {
+                    entity.kind == crate::db::DatabaseEntityKind::Table
+                        && entity.name.to_lowercase().contains(&filter)
+                })
+                .map(|(entity_index, _)| entity_index)
+                .collect::<Vec<_>>();
+            let matching_views = entities
+                .iter()
+                .enumerate()
+                .filter(|(_, entity)| {
+                    entity.kind == crate::db::DatabaseEntityKind::View
+                        && entity.name.to_lowercase().contains(&filter)
+                })
+                .map(|(entity_index, _)| entity_index)
+                .collect::<Vec<_>>();
+
+            if !database_matches && matching_tables.is_empty() && matching_views.is_empty() {
+                continue;
+            }
+
+            rows.push(DatabaseRow::Database(database_index));
+            if !matching_tables.is_empty() {
+                rows.push(DatabaseRow::TablesGroup(database_index));
+                rows.extend(
+                    matching_tables
+                        .into_iter()
+                        .map(|entity_index| DatabaseRow::Table(database_index, entity_index)),
+                );
+            }
+            if !matching_views.is_empty() {
+                rows.push(DatabaseRow::ViewsGroup(database_index));
+                rows.extend(
+                    matching_views
+                        .into_iter()
+                        .map(|entity_index| DatabaseRow::View(database_index, entity_index)),
+                );
+            }
+        }
+
+        rows
+    }
+
     pub fn select_next(&mut self) {
         let row_count = self.rows().len();
         if row_count > 0 {
@@ -167,6 +227,45 @@ impl DatabaseViewState {
             })
             .collect();
         self.selected_row = 0;
+        self.reset_navigation_filter();
+    }
+
+    pub fn reset_navigation_filter(&mut self) {
+        self.navigation_filter.clear();
+        self.is_filtering_navigation = false;
+    }
+
+    pub fn reset_filter_and_reveal_entity(&mut self, database_index: usize, entity_index: usize) {
+        self.reset_navigation_filter();
+
+        let Some(database) = self.databases.get_mut(database_index) else {
+            return;
+        };
+        let Some(entity) = database
+            .entities
+            .as_ref()
+            .and_then(|entities| entities.get(entity_index))
+        else {
+            return;
+        };
+
+        database.expanded = true;
+        match entity.kind {
+            crate::db::DatabaseEntityKind::Table => database.tables_expanded = true,
+            crate::db::DatabaseEntityKind::View => database.views_expanded = true,
+        }
+
+        self.selected_row = self
+            .rows()
+            .iter()
+            .position(|row| match row {
+                DatabaseRow::Table(row_database_index, row_entity_index)
+                | DatabaseRow::View(row_database_index, row_entity_index) => {
+                    *row_database_index == database_index && *row_entity_index == entity_index
+                }
+                _ => false,
+            })
+            .unwrap_or(self.selected_row);
     }
 }
 
