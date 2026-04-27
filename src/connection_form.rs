@@ -270,13 +270,25 @@ impl NewConnectionForm {
             password: empty_to_none(&self.password),
             connect_timeout_ms: self.connect_timeout_ms.trim().parse().ok(),
             use_ssh: self.ssh_enabled,
-            local_forward_port: self.local_forward_port.trim().parse().ok(),
+            local_forward_port: self
+                .ssh_enabled
+                .then(|| self.local_forward_port.trim().parse().ok())
+                .flatten(),
             ssh_auth: self
                 .ssh_enabled
                 .then(|| self.ssh_auth_kind.config_value().to_string()),
-            ssh_host: empty_to_none(&self.ssh_host),
-            ssh_port: self.ssh_port.trim().parse().ok(),
-            ssh_user: empty_to_none(&self.ssh_user),
+            ssh_host: self
+                .ssh_enabled
+                .then(|| empty_to_none(&self.ssh_host))
+                .flatten(),
+            ssh_port: self
+                .ssh_enabled
+                .then(|| self.ssh_port.trim().parse().ok())
+                .flatten(),
+            ssh_user: self
+                .ssh_enabled
+                .then(|| empty_to_none(&self.ssh_user))
+                .flatten(),
             ssh_password: match (self.ssh_enabled, self.ssh_auth_kind) {
                 (true, SshAuthKind::Password) => empty_to_none(&self.ssh_password),
                 _ => None,
