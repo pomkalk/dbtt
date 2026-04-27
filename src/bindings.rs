@@ -84,8 +84,12 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "move in focused list",
     },
     Binding {
-        keys: "Enter",
-        description: "open selected database node",
+        keys: "l/Enter",
+        description: "open or select database node",
+    },
+    Binding {
+        keys: "h",
+        description: "collapse database node",
     },
     Binding {
         keys: "v",
@@ -94,10 +98,6 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
     Binding {
         keys: "1/2/3",
         description: "switch left tab",
-    },
-    Binding {
-        keys: "h",
-        description: "help",
     },
     Binding {
         keys: "Q",

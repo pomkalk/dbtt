@@ -8,8 +8,8 @@ use crate::{
     connection_form::{FormAction, NewConnectionForm},
     connections::{Connection, save_connections},
     database_view::{
-        DatabaseFocus, DatabaseViewState, DatabaseVisibilityForm, LeftTab, SelectedEntity,
-        TablePropertiesTab, WorkspaceTab,
+        DatabaseFocus, DatabaseRow, DatabaseViewState, DatabaseVisibilityForm, LeftTab,
+        SelectedEntity, TablePropertiesTab, WorkspaceTab,
     },
     db::{list_databases, list_entities, table_data, table_properties, test_connection},
     notifications::Notifications,
@@ -136,15 +136,6 @@ impl App {
 
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {}
-            KeyCode::Char('h')
-                if !matches!(
-                    (state.focus, state.workspace_tab),
-                    (DatabaseFocus::WorkspaceBody, WorkspaceTab::Data)
-                ) =>
-            {
-                self.show_help = true;
-                self.view = View::Database(state);
-            }
             KeyCode::Char('Q') => self.should_quit = true,
             KeyCode::Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 state.focus = DatabaseFocus::Left;
@@ -266,16 +257,30 @@ impl App {
             }
             KeyCode::Char('j') | KeyCode::Down if state.focus == DatabaseFocus::Left => {
                 state.select_next();
+                self.persist_database_navigation(&state);
                 self.view = View::Database(state);
             }
             KeyCode::Char('k') | KeyCode::Up if state.focus == DatabaseFocus::Left => {
                 state.select_previous();
+                self.persist_database_navigation(&state);
                 self.view = View::Database(state);
+            }
+            KeyCode::Char('h') | KeyCode::Left
+                if state.focus == DatabaseFocus::Left && state.left_tab == LeftTab::Db =>
+            {
+                state.collapse_selected_directory();
+                self.persist_database_navigation(&state);
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('l') | KeyCode::Right
+                if state.focus == DatabaseFocus::Left && state.left_tab == LeftTab::Db =>
+            {
+                self.open_selected_database_node(state, false).await;
             }
             KeyCode::Enter
                 if state.focus == DatabaseFocus::Left && state.left_tab == LeftTab::Db =>
             {
-                self.open_selected_database_node(state).await;
+                self.open_selected_database_node(state, true).await;
             }
             _ => {
                 self.view = View::Database(state);
@@ -684,7 +689,13 @@ impl App {
 
         match self.initial_visible_databases(&connection).await {
             Ok(databases) => {
-                self.view = View::Database(DatabaseViewState::new(connection.clone(), databases));
+                let mut state = DatabaseViewState::new(connection.clone(), databases);
+                let navigation = self.settings.navigation(&connection.id);
+                state.apply_navigation_settings(&navigation);
+                self.load_expanded_database_entities(&mut state).await;
+                state.apply_navigation_settings(&navigation);
+                state.clamp_selected_row();
+                self.view = View::Database(state);
                 self.notify_success(format!("connected to `{}`", connection.name));
             }
             Err(error) => self.notify_error(format!(
@@ -749,7 +760,31 @@ impl App {
         )));
     }
 
-    async fn open_selected_database_node(&mut self, mut state: DatabaseViewState) {
+    async fn load_expanded_database_entities(&mut self, state: &mut DatabaseViewState) {
+        for index in 0..state.databases.len() {
+            if !state.databases[index].expanded || state.databases[index].entities.is_some() {
+                continue;
+            }
+
+            let database_name = state.databases[index].name.clone();
+            match list_entities(&state.connection, &database_name).await {
+                Ok(entities) => state.databases[index].entities = Some(entities),
+                Err(error) => {
+                    self.notify_error(format!("failed to load database entities: {error}"));
+                }
+            }
+        }
+    }
+
+    fn persist_database_navigation(&mut self, state: &DatabaseViewState) {
+        self.settings
+            .set_navigation(&state.connection.id, state.navigation_settings());
+        if let Err(error) = save_settings(&self.project_path, &self.settings) {
+            self.notify_error(format!("failed to save database navigation: {error}"));
+        }
+    }
+
+    async fn open_selected_database_node(&mut self, mut state: DatabaseViewState, toggle: bool) {
         let Some(selected_row) = state.rows().get(state.selected_row).copied() else {
             self.view = View::Database(state);
             return;
@@ -794,6 +829,8 @@ impl App {
                                     state.selected_table_data = Some(data);
                                     state.selected_data_row = 0;
                                     state.selected_data_column = 0;
+                                    state.data_row_offset = 0;
+                                    state.data_column_offset = 0;
                                 }
                                 Err(error) => {
                                     state.selected_table_data = None;
@@ -813,8 +850,9 @@ impl App {
                     state.selected_entity = Some(entity);
                     state.workspace_tab = WorkspaceTab::Data;
                     state.table_properties_tab = TablePropertiesTab::Structure;
-                    state.focus = DatabaseFocus::WorkspaceTabs;
+                    state.focus = DatabaseFocus::WorkspaceBody;
                     state.reset_filter_and_reveal_entity(database_index, entity_index);
+                    self.persist_database_navigation(&state);
                 }
                 self.view = View::Database(state);
                 return;
@@ -838,18 +876,26 @@ impl App {
         }
 
         match selected_row {
-            crate::database_view::DatabaseRow::Database(_) => {
-                database.expanded = !database.expanded;
+            DatabaseRow::Database(_) => {
+                database.expanded = if toggle { !database.expanded } else { true };
             }
-            crate::database_view::DatabaseRow::TablesGroup(_) => {
-                database.tables_expanded = !database.tables_expanded;
+            DatabaseRow::TablesGroup(_) => {
+                database.tables_expanded = if toggle {
+                    !database.tables_expanded
+                } else {
+                    true
+                };
             }
-            crate::database_view::DatabaseRow::ViewsGroup(_) => {
-                database.views_expanded = !database.views_expanded;
+            DatabaseRow::ViewsGroup(_) => {
+                database.views_expanded = if toggle {
+                    !database.views_expanded
+                } else {
+                    true
+                };
             }
-            crate::database_view::DatabaseRow::Table(_, _)
-            | crate::database_view::DatabaseRow::View(_, _) => {}
+            DatabaseRow::Table(_, _) | DatabaseRow::View(_, _) => {}
         }
+        self.persist_database_navigation(&state);
         self.view = View::Database(state);
     }
 

@@ -1,6 +1,7 @@
 use crate::{
     connections::Connection,
     db::{DatabaseEntity, TableData, TableProperties},
+    settings::{DatabaseNavigationSelection, DatabaseNavigationSettings},
 };
 
 #[derive(Debug, Clone)]
@@ -17,6 +18,8 @@ pub struct DatabaseViewState {
     pub selected_table_data: Option<TableData>,
     pub selected_data_row: usize,
     pub selected_data_column: usize,
+    pub data_row_offset: usize,
+    pub data_column_offset: usize,
     pub databases: Vec<DatabaseNode>,
     pub selected_row: usize,
 }
@@ -101,6 +104,8 @@ impl DatabaseViewState {
             selected_table_data: None,
             selected_data_row: 0,
             selected_data_column: 0,
+            data_row_offset: 0,
+            data_column_offset: 0,
             databases: databases
                 .into_iter()
                 .map(|name| DatabaseNode {
@@ -248,6 +253,210 @@ impl DatabaseViewState {
             .collect();
         self.selected_row = 0;
         self.reset_navigation_filter();
+    }
+
+    pub fn apply_navigation_settings(&mut self, settings: &DatabaseNavigationSettings) {
+        for database in &mut self.databases {
+            database.expanded = settings
+                .expanded_databases
+                .iter()
+                .any(|name| name == &database.name);
+            database.tables_expanded = settings
+                .expanded_tables
+                .iter()
+                .any(|name| name == &database.name);
+            database.views_expanded = settings
+                .expanded_views
+                .iter()
+                .any(|name| name == &database.name);
+        }
+        if let Some(selection) = &settings.selected {
+            if !self.select_navigation_selection(selection) {
+                self.selected_row = settings.selected_row;
+                self.clamp_selected_row();
+            }
+        } else {
+            self.selected_row = settings.selected_row;
+            self.clamp_selected_row();
+        }
+    }
+
+    pub fn navigation_settings(&self) -> DatabaseNavigationSettings {
+        DatabaseNavigationSettings {
+            expanded_databases: self
+                .databases
+                .iter()
+                .filter(|database| database.expanded)
+                .map(|database| database.name.clone())
+                .collect(),
+            expanded_tables: self
+                .databases
+                .iter()
+                .filter(|database| database.tables_expanded)
+                .map(|database| database.name.clone())
+                .collect(),
+            expanded_views: self
+                .databases
+                .iter()
+                .filter(|database| database.views_expanded)
+                .map(|database| database.name.clone())
+                .collect(),
+            selected: self.selected_navigation_selection(),
+            selected_row: self.selected_row,
+        }
+    }
+
+    fn selected_navigation_selection(&self) -> Option<DatabaseNavigationSelection> {
+        let row = self.rows().get(self.selected_row).copied()?;
+        match row {
+            DatabaseRow::Database(database_index) => {
+                self.databases
+                    .get(database_index)
+                    .map(|database| DatabaseNavigationSelection {
+                        database: database.name.clone(),
+                        kind: "database".to_string(),
+                        entity: String::new(),
+                    })
+            }
+            DatabaseRow::TablesGroup(database_index) => {
+                self.databases
+                    .get(database_index)
+                    .map(|database| DatabaseNavigationSelection {
+                        database: database.name.clone(),
+                        kind: "tables".to_string(),
+                        entity: String::new(),
+                    })
+            }
+            DatabaseRow::ViewsGroup(database_index) => {
+                self.databases
+                    .get(database_index)
+                    .map(|database| DatabaseNavigationSelection {
+                        database: database.name.clone(),
+                        kind: "views".to_string(),
+                        entity: String::new(),
+                    })
+            }
+            DatabaseRow::Table(database_index, entity_index)
+            | DatabaseRow::View(database_index, entity_index) => {
+                let database = self.databases.get(database_index)?;
+                let entity = database.entities.as_ref()?.get(entity_index)?;
+                Some(DatabaseNavigationSelection {
+                    database: database.name.clone(),
+                    kind: match entity.kind {
+                        crate::db::DatabaseEntityKind::Table => "table",
+                        crate::db::DatabaseEntityKind::View => "view",
+                    }
+                    .to_string(),
+                    entity: entity.name.clone(),
+                })
+            }
+        }
+    }
+
+    fn select_navigation_selection(&mut self, selection: &DatabaseNavigationSelection) -> bool {
+        let Some(row_index) = self.rows().iter().position(|row| match row {
+            DatabaseRow::Database(database_index) => {
+                selection.kind == "database"
+                    && self
+                        .databases
+                        .get(*database_index)
+                        .is_some_and(|database| database.name == selection.database)
+            }
+            DatabaseRow::TablesGroup(database_index) => {
+                selection.kind == "tables"
+                    && self
+                        .databases
+                        .get(*database_index)
+                        .is_some_and(|database| database.name == selection.database)
+            }
+            DatabaseRow::ViewsGroup(database_index) => {
+                selection.kind == "views"
+                    && self
+                        .databases
+                        .get(*database_index)
+                        .is_some_and(|database| database.name == selection.database)
+            }
+            DatabaseRow::Table(database_index, entity_index)
+            | DatabaseRow::View(database_index, entity_index) => {
+                let Some(database) = self.databases.get(*database_index) else {
+                    return false;
+                };
+                if database.name != selection.database {
+                    return false;
+                }
+                let Some(entity) = database
+                    .entities
+                    .as_ref()
+                    .and_then(|entities| entities.get(*entity_index))
+                else {
+                    return false;
+                };
+                entity.name == selection.entity
+                    && matches!(
+                        (selection.kind.as_str(), entity.kind),
+                        ("table", crate::db::DatabaseEntityKind::Table)
+                            | ("view", crate::db::DatabaseEntityKind::View)
+                    )
+            }
+        }) else {
+            return false;
+        };
+
+        self.selected_row = row_index;
+        true
+    }
+
+    pub fn clamp_selected_row(&mut self) {
+        let row_count = self.rows().len();
+        if row_count == 0 {
+            self.selected_row = 0;
+        } else {
+            self.selected_row = self.selected_row.min(row_count - 1);
+        }
+    }
+
+    pub fn collapse_selected_directory(&mut self) {
+        let Some(selected_row) = self.rows().get(self.selected_row).copied() else {
+            return;
+        };
+
+        match selected_row {
+            DatabaseRow::Database(database_index) => {
+                if let Some(database) = self.databases.get_mut(database_index) {
+                    database.expanded = false;
+                }
+            }
+            DatabaseRow::TablesGroup(database_index) => {
+                if let Some(database) = self.databases.get_mut(database_index) {
+                    if database.tables_expanded {
+                        database.tables_expanded = false;
+                    } else {
+                        database.expanded = false;
+                    }
+                }
+            }
+            DatabaseRow::ViewsGroup(database_index) => {
+                if let Some(database) = self.databases.get_mut(database_index) {
+                    if database.views_expanded {
+                        database.views_expanded = false;
+                    } else {
+                        database.expanded = false;
+                    }
+                }
+            }
+            DatabaseRow::Table(database_index, _) => {
+                if let Some(database) = self.databases.get_mut(database_index) {
+                    database.tables_expanded = false;
+                }
+            }
+            DatabaseRow::View(database_index, _) => {
+                if let Some(database) = self.databases.get_mut(database_index) {
+                    database.views_expanded = false;
+                }
+            }
+        }
+
+        self.clamp_selected_row();
     }
 
     pub fn reset_navigation_filter(&mut self) {

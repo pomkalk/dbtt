@@ -27,9 +27,10 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     let [body_area, footer_area] =
         Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(frame.area());
 
-    match app.view.clone() {
-        View::Connections => render_connections(frame, app, body_area),
-        View::Database(state) => render_database(frame, app, body_area, &state),
+    if matches!(app.view, View::Connections) {
+        render_connections(frame, app, body_area);
+    } else if let View::Database(state) = &mut app.view {
+        render_database(frame, body_area, state);
     }
 
     render_footer(frame, app, footer_area);
@@ -187,7 +188,7 @@ fn render_navigation_filter(frame: &mut Frame, state: &DatabaseViewState, area: 
     }
 }
 
-fn render_database_right(frame: &mut Frame, state: &DatabaseViewState, area: Rect) {
+fn render_database_right(frame: &mut Frame, state: &mut DatabaseViewState, area: Rect) {
     let right_focused = matches!(
         state.focus,
         DatabaseFocus::WorkspaceTabs | DatabaseFocus::WorkspaceBody
@@ -261,7 +262,7 @@ fn render_workspace_tabs(frame: &mut Frame, active_tab: WorkspaceTab, focused: b
     frame.render_widget(Paragraph::new(line), area);
 }
 
-fn render_workspace_body(frame: &mut Frame, state: &DatabaseViewState, area: Rect) {
+fn render_workspace_body(frame: &mut Frame, state: &mut DatabaseViewState, area: Rect) {
     let entity_title = state
         .selected_entity
         .as_ref()
@@ -302,10 +303,15 @@ fn workspace_body_title(state: &DatabaseViewState) -> String {
     }
 }
 
-fn render_table_data(frame: &mut Frame, state: &DatabaseViewState, entity_title: &str, area: Rect) {
+fn render_table_data(
+    frame: &mut Frame,
+    state: &mut DatabaseViewState,
+    entity_title: &str,
+    area: Rect,
+) {
     let [table_area, footer_area] =
         Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
-    let Some(data) = &state.selected_table_data else {
+    let Some(data) = state.selected_table_data.clone() else {
         frame.render_widget(
             Paragraph::new(vec![
                 Line::from(Span::styled(
@@ -332,20 +338,15 @@ fn render_table_data(frame: &mut Frame, state: &DatabaseViewState, entity_title:
         );
     } else {
         let visible_row_count = table_area.height.saturating_sub(1).max(1) as usize;
-        let row_start = state
-            .selected_data_row
-            .saturating_add(1)
-            .saturating_sub(visible_row_count);
+        sync_data_row_offset(state, visible_row_count, data.rows.len());
+        let row_start = state.data_row_offset;
         let row_end = (row_start + visible_row_count).min(data.rows.len());
         let visible_rows = &data.rows[row_start..row_end];
-        let visible_columns = visible_data_columns(
-            data,
-            state
-                .selected_data_column
-                .min(data.columns.len().saturating_sub(1)),
-            visible_rows,
-            table_area.width.saturating_sub(6),
-        );
+        let available_column_width = table_area.width.saturating_sub(6).max(1);
+        sync_data_column_offset(state, &data, visible_rows, available_column_width);
+        let column_start = state.data_column_offset;
+        let visible_columns =
+            visible_data_columns(&data, column_start, visible_rows, available_column_width);
 
         let mut widths = vec![Constraint::Length(6)];
         widths.extend(
@@ -361,12 +362,8 @@ fn render_table_data(frame: &mut Frame, state: &DatabaseViewState, entity_title:
                         .add_modifier(Modifier::BOLD),
                 ),
             )
-            .chain(visible_columns.iter().map(|(column_index, width)| {
-                Cell::from(truncate_with_ellipsis(
-                    &data.columns[*column_index],
-                    *width as usize,
-                ))
-                .style(
+            .chain(visible_columns.iter().map(|(column_index, _)| {
+                Cell::from(data.columns[*column_index].clone()).style(
                     Style::default()
                         .fg(Color::Yellow)
                         .add_modifier(Modifier::BOLD),
@@ -380,7 +377,7 @@ fn render_table_data(frame: &mut Frame, state: &DatabaseViewState, entity_title:
                 let row_index = row_start + visible_row_index;
                 Row::new(
                     std::iter::once(Cell::from((data.offset + row_index + 1).to_string())).chain(
-                        visible_columns.iter().map(|(column_index, width)| {
+                        visible_columns.iter().map(|(column_index, _)| {
                             let value = row.get(*column_index).map(String::as_str).unwrap_or("");
                             let selected = state.focus == DatabaseFocus::WorkspaceBody
                                 && state.workspace_tab == WorkspaceTab::Data
@@ -394,7 +391,7 @@ fn render_table_data(frame: &mut Frame, state: &DatabaseViewState, entity_title:
                             } else {
                                 Style::default()
                             };
-                            Cell::from(truncate_with_ellipsis(value, *width as usize)).style(style)
+                            Cell::from(value.to_string()).style(style)
                         }),
                     ),
                 )
@@ -686,7 +683,7 @@ fn focus_border_style(focused: bool) -> Style {
     }
 }
 
-fn render_database(frame: &mut Frame, _app: &App, area: Rect, state: &DatabaseViewState) {
+fn render_database(frame: &mut Frame, area: Rect, state: &mut DatabaseViewState) {
     let [title_area, content_area] =
         Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).areas(area);
     let driver = state
@@ -728,7 +725,7 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
             "j/k: select | c/Enter: connect | n: new | e: edit | i: info | I: notifications | t: test | d: delete | h: help | q/Q: quit"
         }
         View::Database(_) => {
-            "Ctrl+O: table list | Ctrl+F: filter | Tab: next view | Shift+Tab: previous view | 1/2: workspace tabs | j/k: move | Enter: open/select | v: visible DBs | q: connections | Q: quit"
+            "Ctrl+O: table list | Ctrl+F: filter | Tab: next view | Shift+Tab: previous view | 1/2: workspace tabs | h/l: collapse/open | j/k: move | Enter: toggle/select | v: visible DBs | q: connections | Q: quit"
         }
     };
 
@@ -1665,16 +1662,55 @@ fn data_column_width(
     (header_width.max(value_width).saturating_add(2)).clamp(4, 60) as u16
 }
 
-fn truncate_with_ellipsis(value: &str, max_len: usize) -> String {
-    if value.chars().count() <= max_len {
-        value.to_string()
-    } else if max_len <= 3 {
-        ".".repeat(max_len)
-    } else {
-        let mut value = value.chars().take(max_len - 3).collect::<String>();
-        value.push_str("...");
-        value
+fn sync_data_row_offset(state: &mut DatabaseViewState, visible_row_count: usize, row_count: usize) {
+    if row_count == 0 {
+        state.data_row_offset = 0;
+        return;
     }
+
+    state.selected_data_row = state.selected_data_row.min(row_count - 1);
+    if state.selected_data_row < state.data_row_offset {
+        state.data_row_offset = state.selected_data_row;
+    } else if state.selected_data_row >= state.data_row_offset + visible_row_count {
+        state.data_row_offset = state.selected_data_row + 1 - visible_row_count;
+    }
+
+    state.data_row_offset = state.data_row_offset.min(row_count.saturating_sub(1));
+}
+
+fn sync_data_column_offset(
+    state: &mut DatabaseViewState,
+    data: &crate::db::TableData,
+    visible_rows: &[Vec<String>],
+    available_width: u16,
+) {
+    if data.columns.is_empty() {
+        state.data_column_offset = 0;
+        return;
+    }
+
+    state.selected_data_column = state.selected_data_column.min(data.columns.len() - 1);
+    if state.selected_data_column < state.data_column_offset {
+        state.data_column_offset = state.selected_data_column;
+    }
+
+    while state.data_column_offset < state.selected_data_column {
+        let visible_columns = visible_data_columns(
+            data,
+            state.data_column_offset,
+            visible_rows,
+            available_width,
+        );
+        if visible_columns
+            .iter()
+            .any(|(column_index, _)| *column_index == state.selected_data_column)
+        {
+            break;
+        }
+        state.data_column_offset += 1;
+    }
+
+    state.data_column_offset = state.data_column_offset.min(data.columns.len() - 1);
 }
 
 fn notification_kind_label(kind: NotificationKind) -> &'static str {
