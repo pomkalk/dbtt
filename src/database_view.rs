@@ -15,6 +15,8 @@ pub struct DatabaseViewState {
     pub selected_entity: Option<SelectedEntity>,
     pub selected_table_properties: Option<TableProperties>,
     pub selected_table_data: Option<TableData>,
+    pub selected_data_row: usize,
+    pub selected_data_column: usize,
     pub databases: Vec<DatabaseNode>,
     pub selected_row: usize,
 }
@@ -97,6 +99,8 @@ impl DatabaseViewState {
             selected_entity: None,
             selected_table_properties: None,
             selected_table_data: None,
+            selected_data_row: 0,
+            selected_data_column: 0,
             databases: databases
                 .into_iter()
                 .map(|name| DatabaseNode {

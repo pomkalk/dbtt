@@ -268,19 +268,20 @@ fn render_workspace_body(frame: &mut Frame, state: &DatabaseViewState, area: Rec
         .map(|entity| format!("{}.{}", entity.database, entity.name))
         .unwrap_or_else(|| "No table selected".to_string());
     let title = workspace_body_title(state);
-    let block = Block::bordered()
-        .title(title.as_str())
-        .border_style(focus_border_style(
-            state.focus == DatabaseFocus::WorkspaceBody,
-        ));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-
     match state.workspace_tab {
         WorkspaceTab::Data => {
-            render_table_data(frame, state, &entity_title, inner);
+            render_table_data(frame, state, &entity_title, area);
         }
-        WorkspaceTab::TableProperties => render_table_properties(frame, state, inner),
+        WorkspaceTab::TableProperties => {
+            let block = Block::bordered()
+                .title(title.as_str())
+                .border_style(focus_border_style(
+                    state.focus == DatabaseFocus::WorkspaceBody,
+                ));
+            let inner = block.inner(area);
+            frame.render_widget(block, area);
+            render_table_properties(frame, state, inner);
+        }
     }
 }
 
@@ -330,26 +331,76 @@ fn render_table_data(frame: &mut Frame, state: &DatabaseViewState, entity_title:
             table_area,
         );
     } else {
-        let widths = data
-            .columns
-            .iter()
-            .map(|_| Constraint::Min(12))
-            .collect::<Vec<_>>();
-        let header = Row::new(data.columns.iter().map(|column| {
-            Cell::from(truncate(column, 20)).style(
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
-            )
-        }));
-        let rows = data
-            .rows
-            .iter()
-            .map(|row| Row::new(row.iter().map(|value| Cell::from(truncate(value, 32)))));
+        let visible_row_count = table_area.height.saturating_sub(1).max(1) as usize;
+        let row_start = state
+            .selected_data_row
+            .saturating_add(1)
+            .saturating_sub(visible_row_count);
+        let row_end = (row_start + visible_row_count).min(data.rows.len());
+        let visible_rows = &data.rows[row_start..row_end];
+        let visible_columns = visible_data_columns(
+            data,
+            state
+                .selected_data_column
+                .min(data.columns.len().saturating_sub(1)),
+            visible_rows,
+            table_area.width.saturating_sub(6),
+        );
 
-        let table = Table::new(rows, widths)
-            .header(header)
-            .block(Block::bordered().title(entity_title.to_string()));
+        let mut widths = vec![Constraint::Length(6)];
+        widths.extend(
+            visible_columns
+                .iter()
+                .map(|(_, width)| Constraint::Length(*width)),
+        );
+        let header = Row::new(
+            std::iter::once(
+                Cell::from("#").style(
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            )
+            .chain(visible_columns.iter().map(|(column_index, width)| {
+                Cell::from(truncate_with_ellipsis(
+                    &data.columns[*column_index],
+                    *width as usize,
+                ))
+                .style(
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                )
+            })),
+        );
+        let rows = visible_rows
+            .iter()
+            .enumerate()
+            .map(|(visible_row_index, row)| {
+                let row_index = row_start + visible_row_index;
+                Row::new(
+                    std::iter::once(Cell::from((data.offset + row_index + 1).to_string())).chain(
+                        visible_columns.iter().map(|(column_index, width)| {
+                            let value = row.get(*column_index).map(String::as_str).unwrap_or("");
+                            let selected = state.focus == DatabaseFocus::WorkspaceBody
+                                && state.workspace_tab == WorkspaceTab::Data
+                                && state.selected_data_row == row_index
+                                && state.selected_data_column == *column_index;
+                            let style = if selected {
+                                Style::default()
+                                    .fg(Color::Black)
+                                    .bg(Color::Cyan)
+                                    .add_modifier(Modifier::BOLD)
+                            } else {
+                                Style::default()
+                            };
+                            Cell::from(truncate_with_ellipsis(value, *width as usize)).style(style)
+                        }),
+                    ),
+                )
+            });
+
+        let table = Table::new(rows, widths).header(header);
         frame.render_widget(table, table_area);
     }
 
@@ -1562,6 +1613,67 @@ fn truncate(value: &str, max_len: usize) -> String {
             .take(max_len.saturating_sub(1))
             .chain(std::iter::once('…'))
             .collect()
+    }
+}
+
+fn visible_data_columns(
+    data: &crate::db::TableData,
+    start_column: usize,
+    visible_rows: &[Vec<String>],
+    available_width: u16,
+) -> Vec<(usize, u16)> {
+    let mut columns = Vec::new();
+    let mut used_width = 0u16;
+
+    for column_index in start_column..data.columns.len() {
+        let width = data_column_width(data, visible_rows, column_index);
+        if !columns.is_empty() && used_width.saturating_add(width) > available_width {
+            break;
+        }
+
+        columns.push((column_index, width.min(available_width.max(1))));
+        used_width = used_width.saturating_add(width);
+        if used_width >= available_width {
+            break;
+        }
+    }
+
+    if columns.is_empty() && start_column < data.columns.len() {
+        columns.push((start_column, available_width.clamp(1, 60)));
+    }
+
+    columns
+}
+
+fn data_column_width(
+    data: &crate::db::TableData,
+    visible_rows: &[Vec<String>],
+    column_index: usize,
+) -> u16 {
+    let header_width = data
+        .columns
+        .get(column_index)
+        .map(|column| column.chars().count())
+        .unwrap_or(0);
+    let value_width = visible_rows
+        .iter()
+        .filter_map(|row| row.get(column_index))
+        .map(|value| value.chars().count())
+        .max()
+        .unwrap_or(0);
+
+    (header_width.max(value_width).saturating_add(2)).clamp(4, 60) as u16
+}
+
+fn truncate_with_ellipsis(value: &str, max_len: usize) -> String {
+    if value.chars().count() <= max_len {
+        value.to_string()
+    } else if max_len <= 3 {
+        ".".repeat(max_len)
+    } else {
+        let mut value = value.chars().take(max_len - 3).collect::<String>();
+        value.push_str("...");
+        value
     }
 }
 

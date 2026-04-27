@@ -136,7 +136,12 @@ impl App {
 
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {}
-            KeyCode::Char('h') => {
+            KeyCode::Char('h')
+                if !matches!(
+                    (state.focus, state.workspace_tab),
+                    (DatabaseFocus::WorkspaceBody, WorkspaceTab::Data)
+                ) =>
+            {
                 self.show_help = true;
                 self.view = View::Database(state);
             }
@@ -188,6 +193,40 @@ impl App {
                     && state.workspace_tab == WorkspaceTab::TableProperties =>
             {
                 state.table_properties_tab = TablePropertiesTab::Info;
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('h') | KeyCode::Left
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                state.selected_data_column = state.selected_data_column.saturating_sub(1);
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('l') | KeyCode::Right
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                if let Some(data) = &state.selected_table_data {
+                    state.selected_data_column =
+                        (state.selected_data_column + 1).min(data.columns.len().saturating_sub(1));
+                }
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('j') | KeyCode::Down
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                if let Some(data) = &state.selected_table_data {
+                    state.selected_data_row =
+                        (state.selected_data_row + 1).min(data.rows.len().saturating_sub(1));
+                }
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('k') | KeyCode::Up
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                state.selected_data_row = state.selected_data_row.saturating_sub(1);
                 self.view = View::Database(state);
             }
             KeyCode::Char('1')
@@ -751,7 +790,11 @@ impl App {
                             )
                             .await
                             {
-                                Ok(data) => state.selected_table_data = Some(data),
+                                Ok(data) => {
+                                    state.selected_table_data = Some(data);
+                                    state.selected_data_row = 0;
+                                    state.selected_data_column = 0;
+                                }
                                 Err(error) => {
                                     state.selected_table_data = None;
                                     self.notify_error(format!(
