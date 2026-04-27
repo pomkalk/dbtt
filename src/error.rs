@@ -36,6 +36,20 @@ pub enum AppError {
         #[source]
         source: toml::de::Error,
     },
+
+    #[error("failed to serialize connections config {}: {source}", display_path(.path))]
+    ConnectionConfigSerialize {
+        path: PathBuf,
+        #[source]
+        source: toml::ser::Error,
+    },
+
+    #[error("failed to write connections config {}: {source}", display_path(.path))]
+    ConnectionConfigWrite {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
 }
 
 fn display_path(path: &Path) -> String {

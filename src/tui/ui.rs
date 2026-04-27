@@ -8,7 +8,8 @@ use ratatui::{
 
 use crate::{
     app::{App, Modal, View},
-    bindings::{CONNECTIONS_BINDINGS, DATABASE_BINDINGS, MODAL_BINDINGS},
+    bindings::{CONNECTIONS_BINDINGS, DATABASE_BINDINGS, MODAL_BINDINGS, NEW_CONNECTION_BINDINGS},
+    connection_form::{DB_KINDS, FormFocus, FormOverlay, FormTab, NewConnectionForm},
     connections::Connection,
 };
 
@@ -136,24 +137,321 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 fn render_modal(frame: &mut Frame, modal: &Modal) {
-    let area = centered_rect(52, 24, frame.area());
+    match modal {
+        Modal::ConfirmDelete { connection_name } => {
+            let area = centered_rect(52, 24, frame.area());
+            frame.render_widget(Clear, area);
+            let text = vec![
+                Line::from(format!("Delete connection `{connection_name}`?")),
+                Line::from(""),
+                Line::from("This action is a placeholder for now."),
+                Line::from(""),
+                Line::from("y/Enter: confirm | n/Esc: cancel"),
+            ];
+            let paragraph = Paragraph::new(text)
+                .block(Block::bordered().title(" Confirm delete "))
+                .alignment(Alignment::Center)
+                .wrap(Wrap { trim: true });
+            frame.render_widget(paragraph, area);
+        }
+        Modal::NewConnection(form) => render_new_connection_modal(frame, form),
+    }
+}
+
+fn render_new_connection_modal(frame: &mut Frame, form: &NewConnectionForm) {
+    let area = centered_rect(76, 84, frame.area());
     frame.render_widget(Clear, area);
 
-    let text = match modal {
-        Modal::ConfirmDelete { connection_name } => vec![
-            Line::from(format!("Delete connection `{connection_name}`?")),
-            Line::from(""),
-            Line::from("This action is a placeholder for now."),
-            Line::from(""),
-            Line::from("y/Enter: confirm | n/Esc: cancel"),
-        ],
-    };
+    let block = Block::bordered().title(" New connection ");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
 
-    let paragraph = Paragraph::new(text)
-        .block(Block::bordered().title(" Confirm delete "))
-        .alignment(Alignment::Center)
+    let [tabs_area, content_area, buttons_area, help_area] = Layout::vertical([
+        Constraint::Length(2),
+        Constraint::Min(12),
+        Constraint::Length(2),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+
+    render_form_tabs(frame, form, tabs_area);
+    render_form_content(frame, form, content_area);
+    render_form_buttons(frame, form, buttons_area);
+    render_form_hint(frame, form, help_area);
+
+    if let Some(overlay) = &form.overlay {
+        render_connection_form_overlay(frame, form, overlay);
+    }
+}
+
+fn render_form_tabs(frame: &mut Frame, form: &NewConnectionForm, area: Rect) {
+    let connection_style = tab_style(form.tab == FormTab::Connection);
+    let ssh_style = tab_style(form.tab == FormTab::Ssh);
+    let line = Line::from(vec![
+        Span::styled(" Connection [1] ", connection_style),
+        Span::raw(" "),
+        Span::styled(" SSH [2] ", ssh_style),
+    ]);
+    frame.render_widget(Paragraph::new(line), area);
+}
+
+fn render_form_content(frame: &mut Frame, form: &NewConnectionForm, area: Rect) {
+    let lines = match form.tab {
+        FormTab::Connection => connection_form_lines(form),
+        FormTab::Ssh => ssh_form_lines(form),
+    };
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
+}
+
+fn connection_form_lines(form: &NewConnectionForm) -> Vec<Line<'static>> {
+    let mut lines = vec![field_line(
+        FormFocus::DbKind.label(),
+        format!(
+            "{} {}",
+            form.db_kind.label(),
+            if matches!(form.overlay, Some(FormOverlay::DbKindDropdown)) {
+                "▲"
+            } else {
+                "▼"
+            }
+        ),
+        form.focus == FormFocus::DbKind,
+    )];
+
+    lines.push(field_line(
+        FormFocus::Name.label(),
+        value_or_placeholder(&form.name, "analytics-prod"),
+        form.focus == FormFocus::Name,
+    ));
+
+    match form.db_kind {
+        crate::connection_form::DbKind::Sqlite => {
+            lines.push(field_line(
+                FormFocus::SqlitePath.label(),
+                value_or_placeholder(&form.sqlite_path, "/path/to/database.sqlite"),
+                form.focus == FormFocus::SqlitePath,
+            ));
+        }
+        _ => {
+            lines.extend([
+                field_line(
+                    FormFocus::Host.label(),
+                    value_or_placeholder(&form.host, "localhost"),
+                    form.focus == FormFocus::Host,
+                ),
+                field_line(
+                    FormFocus::Port.label(),
+                    form.port.clone(),
+                    form.focus == FormFocus::Port,
+                ),
+                field_line(
+                    FormFocus::Database.label(),
+                    value_or_placeholder(&form.database, "database"),
+                    form.focus == FormFocus::Database,
+                ),
+                field_line(
+                    FormFocus::User.label(),
+                    value_or_placeholder(&form.user, "user"),
+                    form.focus == FormFocus::User,
+                ),
+                field_line(
+                    FormFocus::Password.label(),
+                    masked_value(&form.password),
+                    form.focus == FormFocus::Password,
+                ),
+                field_line(
+                    FormFocus::ConnectTimeoutMs.label(),
+                    form.connect_timeout_ms.clone(),
+                    form.focus == FormFocus::ConnectTimeoutMs,
+                ),
+            ]);
+        }
+    }
+
+    lines
+}
+
+fn ssh_form_lines(form: &NewConnectionForm) -> Vec<Line<'static>> {
+    vec![
+        field_line(
+            FormFocus::SshEnabled.label(),
+            if form.ssh_enabled { "[x]" } else { "[ ]" },
+            form.focus == FormFocus::SshEnabled,
+        ),
+        field_line(
+            FormFocus::SshHost.label(),
+            value_or_placeholder(&form.ssh_host, "bastion.example.com"),
+            form.focus == FormFocus::SshHost,
+        ),
+        field_line(
+            FormFocus::SshPort.label(),
+            form.ssh_port.clone(),
+            form.focus == FormFocus::SshPort,
+        ),
+        field_line(
+            FormFocus::SshUser.label(),
+            value_or_placeholder(&form.ssh_user, "ssh-user"),
+            form.focus == FormFocus::SshUser,
+        ),
+        field_line(
+            FormFocus::SshPrivateKeyPath.label(),
+            value_or_placeholder(&form.ssh_private_key_path, "~/.ssh/id_rsa"),
+            form.focus == FormFocus::SshPrivateKeyPath,
+        ),
+        field_line(
+            FormFocus::LocalForwardPort.label(),
+            value_or_placeholder(&form.local_forward_port, "3307"),
+            form.focus == FormFocus::LocalForwardPort,
+        ),
+    ]
+}
+
+fn render_form_buttons(frame: &mut Frame, form: &NewConnectionForm, area: Rect) {
+    let line = Line::from(vec![
+        button_span("Cancel Esc", form.focus == FormFocus::CancelButton),
+        Span::raw("  "),
+        button_span("Test Ctrl+T", form.focus == FormFocus::TestButton),
+        Span::raw("  "),
+        button_span("Connect Ctrl+C", form.focus == FormFocus::ConnectButton),
+    ]);
+    frame.render_widget(Paragraph::new(line).alignment(Alignment::Center), area);
+}
+
+fn render_form_hint(frame: &mut Frame, form: &NewConnectionForm, area: Rect) {
+    let hint = format!(
+        "h/l: tabs | j/k or Tab/Shift+Tab: fields | 1/2: tabs | Enter: edit/select | Esc: cancel | focus: {}",
+        form.focused_label()
+    );
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            hint,
+            Style::default().fg(Color::Yellow),
+        ))),
+        area,
+    );
+}
+
+fn render_connection_form_overlay(
+    frame: &mut Frame,
+    form: &NewConnectionForm,
+    overlay: &FormOverlay,
+) {
+    match overlay {
+        FormOverlay::DbKindDropdown => render_db_kind_dropdown(frame, form),
+        FormOverlay::TextInput { focus, value } => render_text_input_overlay(frame, *focus, value),
+    }
+}
+
+fn render_db_kind_dropdown(frame: &mut Frame, form: &NewConnectionForm) {
+    let area = centered_rect(34, 28, frame.area());
+    frame.render_widget(Clear, area);
+
+    let lines = DB_KINDS
+        .iter()
+        .map(|kind| {
+            let selected = *kind == form.db_kind;
+            Line::from(vec![
+                Span::styled(
+                    if selected { "> " } else { "  " },
+                    Style::default().fg(Color::Cyan),
+                ),
+                Span::styled(
+                    kind.label(),
+                    if selected {
+                        Style::default()
+                            .fg(Color::Black)
+                            .bg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default()
+                    },
+                ),
+            ])
+        })
+        .collect::<Vec<_>>();
+
+    let paragraph = Paragraph::new(lines)
+        .block(Block::bordered().title(" Select database type "))
         .wrap(Wrap { trim: true });
     frame.render_widget(paragraph, area);
+}
+
+fn render_text_input_overlay(frame: &mut Frame, focus: FormFocus, value: &str) {
+    let area = centered_rect(56, 22, frame.area());
+    frame.render_widget(Clear, area);
+
+    let value = if focus == FormFocus::Password {
+        masked_value(value)
+    } else {
+        value.to_string()
+    };
+    let lines = vec![
+        Line::from(format!("{}:", focus.label())),
+        Line::from(""),
+        Line::from(value),
+        Line::from(""),
+        Line::from("Enter: save | Esc: cancel"),
+    ];
+
+    let paragraph = Paragraph::new(lines)
+        .block(Block::bordered().title(" Edit value "))
+        .wrap(Wrap { trim: false });
+    frame.render_widget(paragraph, area);
+}
+
+fn field_line(label: impl Into<String>, value: impl Into<String>, focused: bool) -> Line<'static> {
+    let marker = if focused { ">" } else { " " };
+    let style = if focused {
+        Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+    };
+
+    Line::from(vec![
+        Span::styled(format!("{marker} {:<22}", label.into()), style),
+        Span::raw(value.into()),
+    ])
+}
+
+fn button_span(label: &'static str, focused: bool) -> Span<'static> {
+    let style = if focused {
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(Color::White)
+    };
+    Span::styled(format!("[ {label} ]"), style)
+}
+
+fn tab_style(active: bool) -> Style {
+    if active {
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(Color::White)
+    }
+}
+
+fn value_or_placeholder(value: &str, placeholder: &str) -> String {
+    if value.is_empty() {
+        format!("<{placeholder}>")
+    } else {
+        value.to_string()
+    }
+}
+
+fn masked_value(value: &str) -> String {
+    if value.is_empty() {
+        "<password>".to_string()
+    } else {
+        "*".repeat(value.chars().count())
+    }
 }
 
 fn render_help(frame: &mut Frame, app: &App) {
@@ -178,10 +476,26 @@ fn render_help(frame: &mut Frame, app: &App) {
         ])
     }));
 
-    if app.modal.is_some() {
+    if matches!(app.modal, Some(Modal::ConfirmDelete { .. })) {
         lines.push(Line::from(""));
         lines.push(Line::from("Modal"));
         lines.extend(MODAL_BINDINGS.iter().map(|binding| {
+            Line::from(vec![
+                Span::styled(
+                    format!("{:<10}", binding.keys),
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(binding.description),
+            ])
+        }));
+    }
+
+    if matches!(app.modal, Some(Modal::NewConnection(_))) {
+        lines.push(Line::from(""));
+        lines.push(Line::from("New connection"));
+        lines.extend(NEW_CONNECTION_BINDINGS.iter().map(|binding| {
             Line::from(vec![
                 Span::styled(
                     format!("{:<10}", binding.keys),

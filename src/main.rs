@@ -1,6 +1,7 @@
 mod app;
 mod bindings;
 mod cli;
+mod connection_form;
 mod connections;
 mod constants;
 mod error;

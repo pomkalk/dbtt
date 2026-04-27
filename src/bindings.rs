@@ -78,6 +78,49 @@ pub const MODAL_BINDINGS: &[Binding] = &[
     },
 ];
 
+pub const NEW_CONNECTION_BINDINGS: &[Binding] = &[
+    Binding {
+        keys: "j/k",
+        description: "move between fields",
+    },
+    Binding {
+        keys: "h/l",
+        description: "switch tabs",
+    },
+    Binding {
+        keys: "Tab",
+        description: "next field",
+    },
+    Binding {
+        keys: "Shift+Tab",
+        description: "previous field",
+    },
+    Binding {
+        keys: "1/2",
+        description: "switch tabs directly",
+    },
+    Binding {
+        keys: "Enter",
+        description: "edit field, open dropdown, or activate button",
+    },
+    Binding {
+        keys: "Space",
+        description: "open dropdown or toggle SSH",
+    },
+    Binding {
+        keys: "Ctrl+C",
+        description: "create connection",
+    },
+    Binding {
+        keys: "Ctrl+T",
+        description: "test connection",
+    },
+    Binding {
+        keys: "Esc",
+        description: "cancel",
+    },
+];
+
 pub fn action_for_key(key: KeyEvent) -> Action {
     match key.code {
         KeyCode::Char('j') | KeyCode::Down => Action::MoveDown,

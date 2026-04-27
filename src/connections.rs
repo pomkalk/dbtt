@@ -1,6 +1,6 @@
 use std::{fs, io, path::Path};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{constants::CONNECTIONS_FILE_NAME, error::AppError};
 
@@ -9,21 +9,54 @@ pub struct Connection {
     pub name: String,
     pub driver: Option<String>,
     pub database: Option<String>,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub user: Option<String>,
+    pub password: Option<String>,
+    pub connect_timeout_ms: Option<u64>,
+    pub use_ssh: bool,
+    pub local_forward_port: Option<u16>,
+    pub ssh_host: Option<String>,
+    pub ssh_port: Option<u16>,
+    pub ssh_user: Option<String>,
+    pub ssh_private_key_path: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 struct ConnectionsFile {
     #[serde(default)]
     connections: Vec<ConnectionConfig>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 struct ConnectionConfig {
     name: String,
     #[serde(default)]
     driver: Option<String>,
     #[serde(default)]
     database: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    password: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    connect_timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    use_ssh: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local_forward_port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ssh_host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ssh_port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ssh_user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ssh_private_key_path: Option<String>,
 }
 
 pub fn load_connections(project_path: &Path) -> Result<Vec<Connection>, AppError> {
@@ -40,12 +73,66 @@ pub fn load_connections(project_path: &Path) -> Result<Vec<Connection>, AppError
     Ok(file.connections.into_iter().map(Connection::from).collect())
 }
 
+pub fn save_connections(project_path: &Path, connections: &[Connection]) -> Result<(), AppError> {
+    let path = project_path.join(CONNECTIONS_FILE_NAME);
+    let file = ConnectionsFile {
+        connections: connections
+            .iter()
+            .cloned()
+            .map(ConnectionConfig::from)
+            .collect(),
+    };
+    let content =
+        toml::to_string_pretty(&file).map_err(|source| AppError::ConnectionConfigSerialize {
+            path: path.clone(),
+            source,
+        })?;
+
+    fs::write(&path, content).map_err(|source| AppError::ConnectionConfigWrite { path, source })
+}
+
 impl From<ConnectionConfig> for Connection {
     fn from(config: ConnectionConfig) -> Self {
         Self {
             name: config.name,
             driver: config.driver,
             database: config.database,
+            host: config.host,
+            port: config.port,
+            user: config.user,
+            password: config.password,
+            connect_timeout_ms: config.connect_timeout_ms,
+            use_ssh: config.use_ssh,
+            local_forward_port: config.local_forward_port,
+            ssh_host: config.ssh_host,
+            ssh_port: config.ssh_port,
+            ssh_user: config.ssh_user,
+            ssh_private_key_path: config.ssh_private_key_path,
         }
     }
+}
+
+impl From<Connection> for ConnectionConfig {
+    fn from(connection: Connection) -> Self {
+        Self {
+            name: connection.name,
+            driver: connection.driver,
+            database: connection.database,
+            host: connection.host,
+            port: connection.port,
+            user: connection.user,
+            password: connection.password,
+            connect_timeout_ms: connection.connect_timeout_ms,
+            use_ssh: connection.use_ssh,
+            local_forward_port: connection.local_forward_port,
+            ssh_host: connection.ssh_host,
+            ssh_port: connection.ssh_port,
+            ssh_user: connection.ssh_user,
+            ssh_private_key_path: connection.ssh_private_key_path,
+        }
+    }
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }

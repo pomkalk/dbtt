@@ -1,0 +1,476 @@
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use crate::connections::Connection;
+
+#[derive(Debug, Clone)]
+pub struct NewConnectionForm {
+    pub db_kind: DbKind,
+    pub overlay: Option<FormOverlay>,
+    pub tab: FormTab,
+    pub focus: FormFocus,
+    pub name: String,
+    pub host: String,
+    pub port: String,
+    pub database: String,
+    pub user: String,
+    pub password: String,
+    pub connect_timeout_ms: String,
+    pub sqlite_path: String,
+    pub ssh_enabled: bool,
+    pub ssh_host: String,
+    pub ssh_port: String,
+    pub ssh_user: String,
+    pub ssh_private_key_path: String,
+    pub local_forward_port: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DbKind {
+    Postgres,
+    MySql,
+    MariaDb,
+    Sqlite,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormTab {
+    Connection,
+    Ssh,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormFocus {
+    DbKind,
+    Name,
+    Host,
+    Port,
+    Database,
+    User,
+    Password,
+    ConnectTimeoutMs,
+    SqlitePath,
+    SshEnabled,
+    SshHost,
+    SshPort,
+    SshUser,
+    SshPrivateKeyPath,
+    LocalForwardPort,
+    CancelButton,
+    TestButton,
+    ConnectButton,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FormOverlay {
+    DbKindDropdown,
+    TextInput { focus: FormFocus, value: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormAction {
+    None,
+    Cancel,
+    Test,
+    Connect,
+}
+
+pub const DB_KINDS: &[DbKind] = &[
+    DbKind::Postgres,
+    DbKind::MySql,
+    DbKind::MariaDb,
+    DbKind::Sqlite,
+];
+
+impl NewConnectionForm {
+    pub fn new() -> Self {
+        Self {
+            db_kind: DbKind::Postgres,
+            overlay: None,
+            tab: FormTab::Connection,
+            focus: FormFocus::DbKind,
+            name: String::new(),
+            host: "localhost".to_string(),
+            port: DbKind::Postgres.default_port().to_string(),
+            database: String::new(),
+            user: String::new(),
+            password: String::new(),
+            connect_timeout_ms: "5000".to_string(),
+            sqlite_path: String::new(),
+            ssh_enabled: false,
+            ssh_host: String::new(),
+            ssh_port: "22".to_string(),
+            ssh_user: String::new(),
+            ssh_private_key_path: String::new(),
+            local_forward_port: String::new(),
+        }
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent) -> FormAction {
+        if self.overlay.is_some() {
+            return self.handle_overlay_key(key);
+        }
+
+        match key.code {
+            KeyCode::Esc => FormAction::Cancel,
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                FormAction::Connect
+            }
+            KeyCode::Char('t') if key.modifiers.contains(KeyModifiers::CONTROL) => FormAction::Test,
+            KeyCode::Tab => {
+                if key.modifiers.contains(KeyModifiers::SHIFT) {
+                    self.previous_focus();
+                } else {
+                    self.next_focus();
+                }
+                FormAction::None
+            }
+            KeyCode::BackTab => {
+                self.previous_focus();
+                FormAction::None
+            }
+            KeyCode::Char('1') => {
+                self.tab = FormTab::Connection;
+                self.focus = self.first_focus_for_tab();
+                FormAction::None
+            }
+            KeyCode::Char('2') => {
+                self.tab = FormTab::Ssh;
+                self.focus = self.first_focus_for_tab();
+                FormAction::None
+            }
+            KeyCode::Char('j') | KeyCode::Down => {
+                self.next_focus();
+                FormAction::None
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.previous_focus();
+                FormAction::None
+            }
+            KeyCode::Char('h') | KeyCode::Left => {
+                self.previous_tab();
+                FormAction::None
+            }
+            KeyCode::Char('l') | KeyCode::Right => {
+                self.next_tab();
+                FormAction::None
+            }
+            KeyCode::Enter => self.activate_focused(),
+            KeyCode::Char(' ') if self.focus == FormFocus::DbKind => {
+                self.overlay = Some(FormOverlay::DbKindDropdown);
+                FormAction::None
+            }
+            KeyCode::Char(' ') if self.focus == FormFocus::SshEnabled => {
+                self.ssh_enabled = !self.ssh_enabled;
+                FormAction::None
+            }
+            _ => FormAction::None,
+        }
+    }
+
+    pub fn to_connection(&self) -> Connection {
+        Connection {
+            name: self.name.trim().to_string(),
+            driver: Some(self.db_kind.config_value().to_string()),
+            database: match self.db_kind {
+                DbKind::Sqlite => Some(self.sqlite_path.trim().to_string()),
+                _ => Some(self.database.trim().to_string()),
+            },
+            host: empty_to_none(&self.host),
+            port: self.port.trim().parse().ok(),
+            user: empty_to_none(&self.user),
+            password: empty_to_none(&self.password),
+            connect_timeout_ms: self.connect_timeout_ms.trim().parse().ok(),
+            use_ssh: self.ssh_enabled,
+            local_forward_port: self.local_forward_port.trim().parse().ok(),
+            ssh_host: empty_to_none(&self.ssh_host),
+            ssh_port: self.ssh_port.trim().parse().ok(),
+            ssh_user: empty_to_none(&self.ssh_user),
+            ssh_private_key_path: empty_to_none(&self.ssh_private_key_path),
+        }
+    }
+
+    pub fn focused_label(&self) -> &'static str {
+        self.focus.label()
+    }
+
+    fn handle_overlay_key(&mut self, key: KeyEvent) -> FormAction {
+        let Some(overlay) = self.overlay.take() else {
+            return FormAction::None;
+        };
+
+        match overlay {
+            FormOverlay::DbKindDropdown => self.handle_dropdown_key(key),
+            FormOverlay::TextInput { focus, mut value } => {
+                match key.code {
+                    KeyCode::Esc => {}
+                    KeyCode::Enter => self.set_field_value(focus, value),
+                    KeyCode::Backspace => {
+                        value.pop();
+                        self.overlay = Some(FormOverlay::TextInput { focus, value });
+                    }
+                    KeyCode::Char(char)
+                        if !key.modifiers.contains(KeyModifiers::CONTROL)
+                            && !key.modifiers.contains(KeyModifiers::ALT) =>
+                    {
+                        value.push(char);
+                        self.overlay = Some(FormOverlay::TextInput { focus, value });
+                    }
+                    _ => self.overlay = Some(FormOverlay::TextInput { focus, value }),
+                }
+
+                FormAction::None
+            }
+        }
+    }
+
+    fn handle_dropdown_key(&mut self, key: KeyEvent) -> FormAction {
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Enter => self.port = self.db_kind.default_port().to_string(),
+            KeyCode::Char('j') | KeyCode::Char('l') | KeyCode::Down | KeyCode::Right => {
+                self.select_next_db_kind();
+                self.overlay = Some(FormOverlay::DbKindDropdown);
+            }
+            KeyCode::Char('k') | KeyCode::Char('h') | KeyCode::Up | KeyCode::Left => {
+                self.select_previous_db_kind();
+                self.overlay = Some(FormOverlay::DbKindDropdown);
+            }
+            _ => self.overlay = Some(FormOverlay::DbKindDropdown),
+        }
+
+        FormAction::None
+    }
+
+    fn activate_focused(&mut self) -> FormAction {
+        match self.focus {
+            FormFocus::DbKind => {
+                self.overlay = Some(FormOverlay::DbKindDropdown);
+                FormAction::None
+            }
+            FormFocus::SshEnabled => {
+                self.ssh_enabled = !self.ssh_enabled;
+                FormAction::None
+            }
+            FormFocus::CancelButton => FormAction::Cancel,
+            FormFocus::TestButton => FormAction::Test,
+            FormFocus::ConnectButton => FormAction::Connect,
+            focus if focus.is_text_input() => {
+                self.overlay = Some(FormOverlay::TextInput {
+                    focus,
+                    value: self.field_value(focus).to_string(),
+                });
+                FormAction::None
+            }
+            _ => FormAction::None,
+        }
+    }
+
+    fn next_tab(&mut self) {
+        self.tab = match self.tab {
+            FormTab::Connection => FormTab::Ssh,
+            FormTab::Ssh => FormTab::Connection,
+        };
+        self.focus = self.first_focus_for_tab();
+    }
+
+    fn previous_tab(&mut self) {
+        self.next_tab();
+    }
+
+    fn next_focus(&mut self) {
+        self.focus = self.next_focus_in_direction(1);
+    }
+
+    fn previous_focus(&mut self) {
+        self.focus = self.next_focus_in_direction(-1);
+    }
+
+    fn next_focus_in_direction(&self, direction: isize) -> FormFocus {
+        let focuses = self.focuses_for_current_tab();
+        let current_index = focuses
+            .iter()
+            .position(|focus| *focus == self.focus)
+            .unwrap_or(0) as isize;
+        let next_index = (current_index + direction).rem_euclid(focuses.len() as isize) as usize;
+        focuses[next_index]
+    }
+
+    fn focuses_for_current_tab(&self) -> Vec<FormFocus> {
+        let mut focuses = match self.tab {
+            FormTab::Connection => {
+                let mut fields = vec![FormFocus::DbKind, FormFocus::Name];
+                match self.db_kind {
+                    DbKind::Sqlite => fields.push(FormFocus::SqlitePath),
+                    DbKind::Postgres | DbKind::MySql | DbKind::MariaDb => fields.extend([
+                        FormFocus::Host,
+                        FormFocus::Port,
+                        FormFocus::Database,
+                        FormFocus::User,
+                        FormFocus::Password,
+                        FormFocus::ConnectTimeoutMs,
+                    ]),
+                }
+                fields
+            }
+            FormTab::Ssh => vec![
+                FormFocus::SshEnabled,
+                FormFocus::SshHost,
+                FormFocus::SshPort,
+                FormFocus::SshUser,
+                FormFocus::SshPrivateKeyPath,
+                FormFocus::LocalForwardPort,
+            ],
+        };
+        focuses.extend([
+            FormFocus::CancelButton,
+            FormFocus::TestButton,
+            FormFocus::ConnectButton,
+        ]);
+        focuses
+    }
+
+    fn first_focus_for_tab(&self) -> FormFocus {
+        self.focuses_for_current_tab()
+            .first()
+            .copied()
+            .unwrap_or(FormFocus::CancelButton)
+    }
+
+    fn select_next_db_kind(&mut self) {
+        self.db_kind = self.db_kind_at_offset(1);
+        self.port = self.db_kind.default_port().to_string();
+    }
+
+    fn select_previous_db_kind(&mut self) {
+        self.db_kind = self.db_kind_at_offset(-1);
+        self.port = self.db_kind.default_port().to_string();
+    }
+
+    fn db_kind_at_offset(&self, offset: isize) -> DbKind {
+        let current_index = DB_KINDS
+            .iter()
+            .position(|kind| *kind == self.db_kind)
+            .unwrap_or(0) as isize;
+        let next_index = (current_index + offset).rem_euclid(DB_KINDS.len() as isize) as usize;
+        DB_KINDS[next_index]
+    }
+
+    fn field_value(&self, focus: FormFocus) -> &str {
+        match focus {
+            FormFocus::Name => &self.name,
+            FormFocus::Host => &self.host,
+            FormFocus::Port => &self.port,
+            FormFocus::Database => &self.database,
+            FormFocus::User => &self.user,
+            FormFocus::Password => &self.password,
+            FormFocus::ConnectTimeoutMs => &self.connect_timeout_ms,
+            FormFocus::SqlitePath => &self.sqlite_path,
+            FormFocus::SshHost => &self.ssh_host,
+            FormFocus::SshPort => &self.ssh_port,
+            FormFocus::SshUser => &self.ssh_user,
+            FormFocus::SshPrivateKeyPath => &self.ssh_private_key_path,
+            FormFocus::LocalForwardPort => &self.local_forward_port,
+            _ => "",
+        }
+    }
+
+    fn set_field_value(&mut self, focus: FormFocus, value: String) {
+        match focus {
+            FormFocus::Name => self.name = value,
+            FormFocus::Host => self.host = value,
+            FormFocus::Port => self.port = value,
+            FormFocus::Database => self.database = value,
+            FormFocus::User => self.user = value,
+            FormFocus::Password => self.password = value,
+            FormFocus::ConnectTimeoutMs => self.connect_timeout_ms = value,
+            FormFocus::SqlitePath => self.sqlite_path = value,
+            FormFocus::SshHost => self.ssh_host = value,
+            FormFocus::SshPort => self.ssh_port = value,
+            FormFocus::SshUser => self.ssh_user = value,
+            FormFocus::SshPrivateKeyPath => self.ssh_private_key_path = value,
+            FormFocus::LocalForwardPort => self.local_forward_port = value,
+            _ => {}
+        }
+    }
+}
+
+impl DbKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Postgres => "PostgreSQL",
+            Self::MySql => "MySQL",
+            Self::MariaDb => "MariaDB",
+            Self::Sqlite => "SQLite",
+        }
+    }
+
+    pub fn config_value(self) -> &'static str {
+        match self {
+            Self::Postgres => "postgres",
+            Self::MySql => "mysql",
+            Self::MariaDb => "mariadb",
+            Self::Sqlite => "sqlite",
+        }
+    }
+
+    fn default_port(self) -> u16 {
+        match self {
+            Self::Postgres => 5432,
+            Self::MySql | Self::MariaDb => 3306,
+            Self::Sqlite => 0,
+        }
+    }
+}
+
+impl FormFocus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DbKind => "Database type",
+            Self::Name => "Connection name",
+            Self::Host => "Host",
+            Self::Port => "Port",
+            Self::Database => "Database",
+            Self::User => "User",
+            Self::Password => "Password",
+            Self::ConnectTimeoutMs => "Connect timeout ms",
+            Self::SqlitePath => "SQLite file path",
+            Self::SshEnabled => "Use SSH",
+            Self::SshHost => "SSH host",
+            Self::SshPort => "SSH port",
+            Self::SshUser => "SSH user",
+            Self::SshPrivateKeyPath => "SSH private key",
+            Self::LocalForwardPort => "Local forward port",
+            Self::CancelButton => "Cancel",
+            Self::TestButton => "Test",
+            Self::ConnectButton => "Connect",
+        }
+    }
+
+    fn is_text_input(self) -> bool {
+        matches!(
+            self,
+            Self::Name
+                | Self::Host
+                | Self::Port
+                | Self::Database
+                | Self::User
+                | Self::Password
+                | Self::ConnectTimeoutMs
+                | Self::SqlitePath
+                | Self::SshHost
+                | Self::SshPort
+                | Self::SshUser
+                | Self::SshPrivateKeyPath
+                | Self::LocalForwardPort
+        )
+    }
+}
+
+fn empty_to_none(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}

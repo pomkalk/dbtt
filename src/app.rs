@@ -5,7 +5,8 @@ use ratatui::widgets::ListState;
 
 use crate::{
     bindings::{self, Action},
-    connections::Connection,
+    connection_form::{FormAction, NewConnectionForm},
+    connections::{Connection, save_connections},
 };
 
 #[derive(Debug)]
@@ -29,6 +30,7 @@ pub enum View {
 #[derive(Debug, Clone)]
 pub enum Modal {
     ConfirmDelete { connection_name: String },
+    NewConnection(NewConnectionForm),
 }
 
 impl App {
@@ -60,8 +62,8 @@ impl App {
             return;
         }
 
-        if self.modal.is_some() {
-            self.handle_modal_action(bindings::modal_action_for_key(key));
+        if let Some(modal) = self.modal.take() {
+            self.handle_modal_key(modal, key);
             return;
         }
 
@@ -76,7 +78,9 @@ impl App {
             Action::MoveDown => self.select_next_connection(),
             Action::MoveUp => self.select_previous_connection(),
             Action::Delete => self.confirm_delete_selected_connection(),
-            Action::NewConnection => self.notify("new connection is not implemented yet"),
+            Action::NewConnection => {
+                self.modal = Some(Modal::NewConnection(NewConnectionForm::new()))
+            }
             Action::EditConnection => {
                 let message = self
                     .selected_connection_name()
@@ -100,24 +104,75 @@ impl App {
         }
     }
 
-    fn handle_modal_action(&mut self, action: Action) {
-        match action {
+    fn handle_modal_key(&mut self, modal: Modal, key: KeyEvent) {
+        match modal {
+            Modal::ConfirmDelete { connection_name } => {
+                self.handle_delete_modal_key(connection_name, key);
+            }
+            Modal::NewConnection(mut form) => self.handle_new_connection_form_key(&mut form, key),
+        }
+    }
+
+    fn handle_delete_modal_key(&mut self, connection_name: String, key: KeyEvent) {
+        match bindings::modal_action_for_key(key) {
             Action::Confirm => {
-                let message = match self.modal.take() {
-                    Some(Modal::ConfirmDelete { connection_name }) => {
-                        format!("delete connection `{connection_name}` is not implemented yet")
-                    }
-                    None => return,
-                };
-                self.notify(message);
+                self.notify(format!(
+                    "delete connection `{connection_name}` is not implemented yet"
+                ));
             }
-            Action::Cancel => {
-                self.modal = None;
-                self.notify("delete cancelled");
+            Action::Cancel => self.notify("delete cancelled"),
+            Action::ToggleHelp => {
+                self.modal = Some(Modal::ConfirmDelete { connection_name });
+                self.show_help = true;
             }
-            Action::ToggleHelp => self.show_help = true,
             Action::Quit => self.should_quit = true,
-            _ => {}
+            _ => self.modal = Some(Modal::ConfirmDelete { connection_name }),
+        }
+    }
+
+    fn handle_new_connection_form_key(&mut self, form: &mut NewConnectionForm, key: KeyEvent) {
+        match form.handle_key(key) {
+            FormAction::None => self.modal = Some(Modal::NewConnection(form.clone())),
+            FormAction::Cancel => self.notify("new connection cancelled"),
+            FormAction::Test => {
+                self.notify(format!(
+                    "test connection `{}` placeholder; SSH is tested separately when enabled",
+                    form.name.trim()
+                ));
+                self.modal = Some(Modal::NewConnection(form.clone()));
+            }
+            FormAction::Connect => self.create_connection_from_form(form),
+        }
+    }
+
+    fn create_connection_from_form(&mut self, form: &NewConnectionForm) {
+        if form.name.trim().is_empty() {
+            self.notify("connection name is required");
+            self.modal = Some(Modal::NewConnection(form.clone()));
+            return;
+        }
+
+        let connection = form.to_connection();
+        self.connections.push(connection.clone());
+        if self.connection_list_state.selected().is_none() {
+            self.connection_list_state.select(Some(0));
+        } else {
+            self.connection_list_state
+                .select(Some(self.connections.len() - 1));
+        }
+
+        match save_connections(&self.project_path, &self.connections) {
+            Ok(()) => {
+                self.view = View::Database {
+                    connection_name: connection.name.clone(),
+                };
+                self.notify(format!("connection `{}` saved and opened", connection.name));
+            }
+            Err(error) => {
+                self.connections.pop();
+                self.notify(format!("failed to save connection: {error}"));
+                self.modal = Some(Modal::NewConnection(form.clone()));
+            }
         }
     }
 
