@@ -22,6 +22,20 @@ pub enum AppError {
         #[source]
         source: io::Error,
     },
+
+    #[error("failed to read connections config {}: {source}", display_path(.path))]
+    ConnectionConfigRead {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    #[error("failed to parse connections config {}: {source}", display_path(.path))]
+    ConnectionConfigParse {
+        path: PathBuf,
+        #[source]
+        source: toml::de::Error,
+    },
 }
 
 fn display_path(path: &Path) -> String {

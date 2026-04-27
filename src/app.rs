@@ -1,0 +1,197 @@
+use std::path::PathBuf;
+
+use crossterm::event::{KeyCode, KeyEvent};
+use ratatui::widgets::ListState;
+
+use crate::{
+    bindings::{self, Action},
+    connections::Connection,
+};
+
+#[derive(Debug)]
+pub struct App {
+    pub project_path: PathBuf,
+    pub connections: Vec<Connection>,
+    pub connection_list_state: ListState,
+    pub view: View,
+    pub modal: Option<Modal>,
+    pub notification: Option<String>,
+    pub show_help: bool,
+    should_quit: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum View {
+    Connections,
+    Database { connection_name: String },
+}
+
+#[derive(Debug, Clone)]
+pub enum Modal {
+    ConfirmDelete { connection_name: String },
+}
+
+impl App {
+    pub fn new(project_path: PathBuf, connections: Vec<Connection>) -> Self {
+        let mut connection_list_state = ListState::default();
+        if !connections.is_empty() {
+            connection_list_state.select(Some(0));
+        }
+
+        Self {
+            project_path,
+            connections,
+            connection_list_state,
+            view: View::Connections,
+            modal: None,
+            notification: None,
+            show_help: false,
+            should_quit: false,
+        }
+    }
+
+    pub fn should_quit(&self) -> bool {
+        self.should_quit
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent) {
+        if self.show_help {
+            self.handle_help_key(key);
+            return;
+        }
+
+        if self.modal.is_some() {
+            self.handle_modal_action(bindings::modal_action_for_key(key));
+            return;
+        }
+
+        match self.view {
+            View::Connections => self.handle_connections_action(bindings::action_for_key(key)),
+            View::Database { .. } => self.handle_database_key(key),
+        }
+    }
+
+    fn handle_connections_action(&mut self, action: Action) {
+        match action {
+            Action::MoveDown => self.select_next_connection(),
+            Action::MoveUp => self.select_previous_connection(),
+            Action::Delete => self.confirm_delete_selected_connection(),
+            Action::NewConnection => self.notify("new connection is not implemented yet"),
+            Action::EditConnection => {
+                let message = self
+                    .selected_connection_name()
+                    .map(|name| format!("edit connection `{name}` is not implemented yet"))
+                    .unwrap_or_else(|| "no connection selected to edit".to_string());
+                self.notify(message);
+            }
+            Action::Connect => self.open_selected_connection(),
+            Action::ToggleHelp => self.show_help = true,
+            Action::Quit => self.should_quit = true,
+            Action::None | Action::Confirm | Action::Cancel => {}
+        }
+    }
+
+    fn handle_database_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => self.view = View::Connections,
+            KeyCode::Char('h') => self.show_help = true,
+            KeyCode::Char('Q') => self.should_quit = true,
+            _ => self.notify("database view actions are not implemented yet"),
+        }
+    }
+
+    fn handle_modal_action(&mut self, action: Action) {
+        match action {
+            Action::Confirm => {
+                let message = match self.modal.take() {
+                    Some(Modal::ConfirmDelete { connection_name }) => {
+                        format!("delete connection `{connection_name}` is not implemented yet")
+                    }
+                    None => return,
+                };
+                self.notify(message);
+            }
+            Action::Cancel => {
+                self.modal = None;
+                self.notify("delete cancelled");
+            }
+            Action::ToggleHelp => self.show_help = true,
+            Action::Quit => self.should_quit = true,
+            _ => {}
+        }
+    }
+
+    fn handle_help_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Char('h') | KeyCode::Esc | KeyCode::Enter => self.show_help = false,
+            KeyCode::Char('Q') => self.should_quit = true,
+            _ => {}
+        }
+    }
+
+    fn select_next_connection(&mut self) {
+        if self.connections.is_empty() {
+            self.connection_list_state.select(None);
+            return;
+        }
+
+        let next = self
+            .connection_list_state
+            .selected()
+            .map(|selected| (selected + 1) % self.connections.len())
+            .unwrap_or(0);
+        self.connection_list_state.select(Some(next));
+    }
+
+    fn select_previous_connection(&mut self) {
+        if self.connections.is_empty() {
+            self.connection_list_state.select(None);
+            return;
+        }
+
+        let previous = self
+            .connection_list_state
+            .selected()
+            .map(|selected| {
+                if selected == 0 {
+                    self.connections.len() - 1
+                } else {
+                    selected - 1
+                }
+            })
+            .unwrap_or(0);
+        self.connection_list_state.select(Some(previous));
+    }
+
+    fn confirm_delete_selected_connection(&mut self) {
+        match self.selected_connection_name() {
+            Some(connection_name) => {
+                self.modal = Some(Modal::ConfirmDelete { connection_name });
+            }
+            None => self.notify("no connection selected to delete"),
+        }
+    }
+
+    fn open_selected_connection(&mut self) {
+        match self.selected_connection_name() {
+            Some(connection_name) => {
+                self.view = View::Database {
+                    connection_name: connection_name.clone(),
+                };
+                self.notify(format!("connected to `{connection_name}` placeholder"));
+            }
+            None => self.notify("no connection selected to connect"),
+        }
+    }
+
+    fn selected_connection_name(&self) -> Option<String> {
+        self.connection_list_state
+            .selected()
+            .and_then(|selected| self.connections.get(selected))
+            .map(|connection| connection.name.clone())
+    }
+
+    fn notify(&mut self, message: impl Into<String>) {
+        self.notification = Some(message.into());
+    }
+}

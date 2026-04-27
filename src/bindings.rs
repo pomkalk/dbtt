@@ -1,0 +1,105 @@
+use crossterm::event::{KeyCode, KeyEvent};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    MoveDown,
+    MoveUp,
+    Delete,
+    NewConnection,
+    EditConnection,
+    Connect,
+    ToggleHelp,
+    Confirm,
+    Cancel,
+    Quit,
+    None,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Binding {
+    pub keys: &'static str,
+    pub description: &'static str,
+}
+
+pub const CONNECTIONS_BINDINGS: &[Binding] = &[
+    Binding {
+        keys: "j/k",
+        description: "select connection",
+    },
+    Binding {
+        keys: "c/Enter",
+        description: "connect",
+    },
+    Binding {
+        keys: "n",
+        description: "new connection",
+    },
+    Binding {
+        keys: "e",
+        description: "edit selected",
+    },
+    Binding {
+        keys: "d",
+        description: "delete selected",
+    },
+    Binding {
+        keys: "h",
+        description: "help",
+    },
+    Binding {
+        keys: "Q",
+        description: "quit",
+    },
+];
+
+pub const DATABASE_BINDINGS: &[Binding] = &[
+    Binding {
+        keys: "Esc",
+        description: "back to connections",
+    },
+    Binding {
+        keys: "h",
+        description: "help",
+    },
+    Binding {
+        keys: "Q",
+        description: "quit",
+    },
+];
+
+pub const MODAL_BINDINGS: &[Binding] = &[
+    Binding {
+        keys: "y/Enter",
+        description: "confirm",
+    },
+    Binding {
+        keys: "n/Esc",
+        description: "cancel",
+    },
+];
+
+pub fn action_for_key(key: KeyEvent) -> Action {
+    match key.code {
+        KeyCode::Char('j') | KeyCode::Down => Action::MoveDown,
+        KeyCode::Char('k') | KeyCode::Up => Action::MoveUp,
+        KeyCode::Char('d') => Action::Delete,
+        KeyCode::Char('n') => Action::NewConnection,
+        KeyCode::Char('e') => Action::EditConnection,
+        KeyCode::Char('c') | KeyCode::Enter => Action::Connect,
+        KeyCode::Char('h') => Action::ToggleHelp,
+        KeyCode::Char('y') => Action::Confirm,
+        KeyCode::Esc => Action::Cancel,
+        KeyCode::Char('Q') => Action::Quit,
+        _ => Action::None,
+    }
+}
+
+pub fn modal_action_for_key(key: KeyEvent) -> Action {
+    match key.code {
+        KeyCode::Char('y') | KeyCode::Enter => Action::Confirm,
+        KeyCode::Char('n') | KeyCode::Esc => Action::Cancel,
+        KeyCode::Char('h') => Action::ToggleHelp,
+        KeyCode::Char('Q') => Action::Quit,
+        _ => Action::None,
+    }
+}
