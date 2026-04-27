@@ -10,7 +10,8 @@ use crate::{
     app::{App, Modal, View},
     bindings::{CONNECTIONS_BINDINGS, DATABASE_BINDINGS, MODAL_BINDINGS, NEW_CONNECTION_BINDINGS},
     connection_form::{
-        DB_KINDS, FormFocus, FormOverlay, FormTab, NewConnectionForm, SSH_AUTH_KINDS, SshAuthKind,
+        CONNECTION_COLORS, DB_KINDS, FormFocus, FormOverlay, FormTab, NewConnectionForm,
+        SSH_AUTH_KINDS, SshAuthKind,
     },
     connections::Connection,
     database_view::{
@@ -101,6 +102,11 @@ fn connection_item(connection: &Connection) -> ListItem<'static> {
         Span::styled(
             connection.name.clone(),
             Style::default().add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" "),
+        Span::styled(
+            "●",
+            Style::default().fg(connection_color(&connection.color)),
         ),
         Span::raw(suffix),
     ]))
@@ -296,7 +302,7 @@ fn render_database(frame: &mut Frame, _app: &App, area: Rect, state: &DatabaseVi
             Span::styled(
                 state.connection.name.clone(),
                 Style::default()
-                    .fg(Color::Cyan)
+                    .fg(connection_color(&state.connection.color))
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled("  •  ", Style::default().fg(Color::DarkGray)),
@@ -635,6 +641,12 @@ fn connection_form_lines(form: &NewConnectionForm) -> Vec<Line<'static>> {
         form.focus == FormFocus::Name,
     ));
 
+    lines.push(field_line(
+        FormFocus::Color.label(),
+        format!("● {} ▼", form.color.label()),
+        form.focus == FormFocus::Color,
+    ));
+
     match form.db_kind {
         crate::connection_form::DbKind::Sqlite => {
             lines.push(field_line(
@@ -772,6 +784,7 @@ fn render_connection_form_overlay(
 ) {
     match overlay {
         FormOverlay::DbKindDropdown => render_db_kind_dropdown(frame, form),
+        FormOverlay::ColorDropdown => render_color_dropdown(frame, form),
         FormOverlay::SshAuthDropdown => render_ssh_auth_dropdown(frame, form),
         FormOverlay::TextInput {
             focus,
@@ -812,6 +825,38 @@ fn render_db_kind_dropdown(frame: &mut Frame, form: &NewConnectionForm) {
 
     let paragraph = Paragraph::new(lines)
         .block(Block::bordered().title(" Select database type "))
+        .wrap(Wrap { trim: true });
+    frame.render_widget(paragraph, area);
+}
+
+fn render_color_dropdown(frame: &mut Frame, form: &NewConnectionForm) {
+    let area = centered_rect(34, 34, frame.area());
+    frame.render_widget(Clear, area);
+
+    let lines = CONNECTION_COLORS
+        .iter()
+        .map(|color| {
+            let selected = *color == form.color;
+            let style = if selected {
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(connection_color(color.config_value()))
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(connection_color(color.config_value()))
+            };
+            Line::from(vec![
+                Span::styled(
+                    if selected { "> " } else { "  " },
+                    Style::default().fg(Color::Cyan),
+                ),
+                Span::styled(format!("● {}", color.label()), style),
+            ])
+        })
+        .collect::<Vec<_>>();
+
+    let paragraph = Paragraph::new(lines)
+        .block(Block::bordered().title(" Select connection color "))
         .wrap(Wrap { trim: true });
     frame.render_widget(paragraph, area);
 }
@@ -1133,6 +1178,19 @@ fn notification_kind_color(kind: NotificationKind) -> Color {
         NotificationKind::Error => Color::Red,
         NotificationKind::Warning => Color::Yellow,
         NotificationKind::Success => Color::Green,
+    }
+}
+
+fn connection_color(color: &str) -> Color {
+    match color {
+        "blue" => Color::Blue,
+        "green" => Color::Green,
+        "yellow" => Color::Yellow,
+        "magenta" => Color::Magenta,
+        "red" => Color::Red,
+        "white" => Color::White,
+        "cyan" => Color::Cyan,
+        _ => Color::Cyan,
     }
 }
 

@@ -14,6 +14,7 @@ pub struct NewConnectionForm {
     pub tab: FormTab,
     pub focus: FormFocus,
     pub name: String,
+    pub color: ConnectionColor,
     pub host: String,
     pub port: String,
     pub database: String,
@@ -50,6 +51,7 @@ pub enum FormTab {
 pub enum FormFocus {
     DbKind,
     Name,
+    Color,
     Host,
     Port,
     Database,
@@ -74,6 +76,7 @@ pub enum FormFocus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FormOverlay {
     DbKindDropdown,
+    ColorDropdown,
     SshAuthDropdown,
     TextInput {
         focus: FormFocus,
@@ -102,6 +105,27 @@ pub const DB_KINDS: &[DbKind] = &[
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionColor {
+    Cyan,
+    Blue,
+    Green,
+    Yellow,
+    Magenta,
+    Red,
+    White,
+}
+
+pub const CONNECTION_COLORS: &[ConnectionColor] = &[
+    ConnectionColor::Cyan,
+    ConnectionColor::Blue,
+    ConnectionColor::Green,
+    ConnectionColor::Yellow,
+    ConnectionColor::Magenta,
+    ConnectionColor::Red,
+    ConnectionColor::White,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SshAuthKind {
     PrivateKey,
     Password,
@@ -118,6 +142,7 @@ impl NewConnectionForm {
             tab: FormTab::Connection,
             focus: FormFocus::DbKind,
             name: String::new(),
+            color: ConnectionColor::Cyan,
             host: "localhost".to_string(),
             port: DbKind::Postgres.default_port().to_string(),
             database: String::new(),
@@ -148,6 +173,7 @@ impl NewConnectionForm {
             tab: FormTab::Connection,
             focus: FormFocus::DbKind,
             name: connection.name.clone(),
+            color: ConnectionColor::from_config_value(&connection.color),
             host: connection
                 .host
                 .clone()
@@ -243,6 +269,10 @@ impl NewConnectionForm {
                 self.overlay = Some(FormOverlay::DbKindDropdown);
                 FormAction::None
             }
+            KeyCode::Char(' ') if self.focus == FormFocus::Color => {
+                self.overlay = Some(FormOverlay::ColorDropdown);
+                FormAction::None
+            }
             KeyCode::Char(' ') if self.focus == FormFocus::SshAuthKind => {
                 self.overlay = Some(FormOverlay::SshAuthDropdown);
                 FormAction::None
@@ -259,6 +289,7 @@ impl NewConnectionForm {
         Connection {
             id: self.connection_id.clone().unwrap_or_else(new_connection_id),
             name: self.name.trim().to_string(),
+            color: self.color.config_value().to_string(),
             driver: Some(self.db_kind.config_value().to_string()),
             database: match self.db_kind {
                 DbKind::Sqlite => Some(self.sqlite_path.trim().to_string()),
@@ -315,6 +346,7 @@ impl NewConnectionForm {
 
         match overlay {
             FormOverlay::DbKindDropdown => self.handle_dropdown_key(key),
+            FormOverlay::ColorDropdown => self.handle_color_dropdown_key(key),
             FormOverlay::SshAuthDropdown => self.handle_ssh_auth_dropdown_key(key),
             FormOverlay::TextInput {
                 focus,
@@ -423,6 +455,24 @@ impl NewConnectionForm {
         FormAction::None
     }
 
+    fn handle_color_dropdown_key(&mut self, key: KeyEvent) -> FormAction {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {}
+            KeyCode::Enter => {}
+            KeyCode::Char('j') | KeyCode::Char('l') | KeyCode::Down | KeyCode::Right => {
+                self.select_next_color();
+                self.overlay = Some(FormOverlay::ColorDropdown);
+            }
+            KeyCode::Char('k') | KeyCode::Char('h') | KeyCode::Up | KeyCode::Left => {
+                self.select_previous_color();
+                self.overlay = Some(FormOverlay::ColorDropdown);
+            }
+            _ => self.overlay = Some(FormOverlay::ColorDropdown),
+        }
+
+        FormAction::None
+    }
+
     fn handle_ssh_auth_dropdown_key(&mut self, key: KeyEvent) -> FormAction {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {}
@@ -449,6 +499,10 @@ impl NewConnectionForm {
             }
             FormFocus::SshEnabled => {
                 self.ssh_enabled = !self.ssh_enabled;
+                FormAction::None
+            }
+            FormFocus::Color => {
+                self.overlay = Some(FormOverlay::ColorDropdown);
                 FormAction::None
             }
             FormFocus::SshAuthKind => {
@@ -512,7 +566,7 @@ impl NewConnectionForm {
     fn focuses_for_current_tab(&self) -> Vec<FormFocus> {
         let mut focuses = match self.tab {
             FormTab::Connection => {
-                let mut fields = vec![FormFocus::DbKind, FormFocus::Name];
+                let mut fields = vec![FormFocus::DbKind, FormFocus::Name, FormFocus::Color];
                 match self.db_kind {
                     DbKind::Sqlite => fields.push(FormFocus::SqlitePath),
                     DbKind::Postgres | DbKind::MySql | DbKind::MariaDb => fields.extend([
@@ -575,6 +629,14 @@ impl NewConnectionForm {
         self.ssh_auth_kind = self.ssh_auth_kind_at_offset(-1);
     }
 
+    fn select_next_color(&mut self) {
+        self.color = self.color_at_offset(1);
+    }
+
+    fn select_previous_color(&mut self) {
+        self.color = self.color_at_offset(-1);
+    }
+
     fn db_kind_at_offset(&self, offset: isize) -> DbKind {
         let current_index = DB_KINDS
             .iter()
@@ -592,6 +654,16 @@ impl NewConnectionForm {
         let next_index =
             (current_index + offset).rem_euclid(SSH_AUTH_KINDS.len() as isize) as usize;
         SSH_AUTH_KINDS[next_index]
+    }
+
+    fn color_at_offset(&self, offset: isize) -> ConnectionColor {
+        let current_index = CONNECTION_COLORS
+            .iter()
+            .position(|color| *color == self.color)
+            .unwrap_or(0) as isize;
+        let next_index =
+            (current_index + offset).rem_euclid(CONNECTION_COLORS.len() as isize) as usize;
+        CONNECTION_COLORS[next_index]
     }
 
     fn field_value(&self, focus: FormFocus) -> &str {
@@ -699,11 +771,51 @@ impl SshAuthKind {
     }
 }
 
+impl ConnectionColor {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cyan => "Cyan",
+            Self::Blue => "Blue",
+            Self::Green => "Green",
+            Self::Yellow => "Yellow",
+            Self::Magenta => "Magenta",
+            Self::Red => "Red",
+            Self::White => "White",
+        }
+    }
+
+    pub fn config_value(self) -> &'static str {
+        match self {
+            Self::Cyan => "cyan",
+            Self::Blue => "blue",
+            Self::Green => "green",
+            Self::Yellow => "yellow",
+            Self::Magenta => "magenta",
+            Self::Red => "red",
+            Self::White => "white",
+        }
+    }
+
+    fn from_config_value(value: &str) -> Self {
+        match value {
+            "blue" => Self::Blue,
+            "green" => Self::Green,
+            "yellow" => Self::Yellow,
+            "magenta" => Self::Magenta,
+            "red" => Self::Red,
+            "white" => Self::White,
+            "cyan" => Self::Cyan,
+            _ => Self::Cyan,
+        }
+    }
+}
+
 impl FormFocus {
     pub fn label(self) -> &'static str {
         match self {
             Self::DbKind => "Database type",
             Self::Name => "Connection name",
+            Self::Color => "Color",
             Self::Host => "Host",
             Self::Port => "Port",
             Self::Database => "Database",

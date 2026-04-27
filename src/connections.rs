@@ -8,6 +8,7 @@ use crate::{constants::CONNECTIONS_FILE_NAME, error::AppError};
 pub struct Connection {
     pub id: String,
     pub name: String,
+    pub color: String,
     pub driver: Option<String>,
     pub database: Option<String>,
     pub host: Option<String>,
@@ -49,6 +50,8 @@ struct ConnectionConfig {
     #[serde(default = "new_connection_id", skip_serializing)]
     id: String,
     name: String,
+    #[serde(default = "default_connection_color")]
+    color: String,
     #[serde(default)]
     driver: Option<String>,
     #[serde(default)]
@@ -120,6 +123,7 @@ impl From<ConnectionConfig> for Connection {
         Self {
             id: config.id,
             name: config.name,
+            color: config.color,
             driver: config.driver,
             database: config.database,
             host: config.host,
@@ -166,6 +170,7 @@ impl From<Connection> for ConnectionConfig {
         Self {
             id: connection.id,
             name: connection.name,
+            color: connection.color,
             driver: connection.driver,
             database: connection.database,
             host: connection.host,
@@ -192,4 +197,8 @@ fn is_false(value: &bool) -> bool {
 
 pub fn new_connection_id() -> String {
     uuid::Uuid::new_v4().to_string()
+}
+
+pub fn default_connection_color() -> String {
+    "cyan".to_string()
 }
