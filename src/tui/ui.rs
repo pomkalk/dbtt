@@ -412,7 +412,7 @@ fn render_table_data(
                 Row::new(cells)
             });
 
-        let table = Table::new(rows, widths).header(header);
+        let table = Table::new(rows, widths).header(header).column_spacing(0);
         frame.render_widget(table, table_area);
     }
 
@@ -796,12 +796,12 @@ fn render_modal(frame: &mut Frame, app: &App, modal: &Modal) {
             render_notifications_history_modal(frame, app, *selected, *details);
         }
         Modal::DatabaseVisibility(form) => render_database_visibility_modal(frame, form),
-        Modal::TableLimitInput { value } => render_table_limit_modal(frame, value),
+        Modal::TableLimitInput { value, cursor } => render_table_limit_modal(frame, value, *cursor),
         Modal::NewConnection(form) => render_new_connection_modal(frame, form),
     }
 }
 
-fn render_table_limit_modal(frame: &mut Frame, value: &str) {
+fn render_table_limit_modal(frame: &mut Frame, value: &str, cursor: usize) {
     let area = centered_rect(36, 20, frame.area());
     frame.render_widget(Clear, area);
     let block = Block::bordered().title(" Data limit ");
@@ -811,14 +811,15 @@ fn render_table_limit_modal(frame: &mut Frame, value: &str) {
     let lines = vec![
         Line::from("Enter new limit:"),
         Line::from(""),
-        Line::from(Span::styled(
-            format!(" {value} "),
-            Style::default().fg(Color::Black).bg(Color::Cyan),
-        )),
+        Line::from(value.to_string()),
         Line::from(""),
-        Line::from("Enter: apply | Esc/q: cancel"),
+        Line::from("Left/Right: move | Enter: apply | Esc/q: cancel"),
     ];
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+    frame.set_cursor_position(Position::new(
+        inner.x + cursor.min(value.len()) as u16,
+        inner.y + 2,
+    ));
 }
 
 fn render_database_visibility_modal(frame: &mut Frame, form: &DatabaseVisibilityForm) {

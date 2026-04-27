@@ -54,6 +54,7 @@ pub enum Modal {
     DatabaseVisibility(DatabaseVisibilityForm),
     TableLimitInput {
         value: String,
+        cursor: usize,
     },
     NewConnection(NewConnectionForm),
 }
@@ -287,8 +288,9 @@ impl App {
                     .as_ref()
                     .map(|data| data.limit.to_string())
                     .unwrap_or_else(|| "100".to_string());
+                let cursor = value.len();
                 self.view = View::Database(state);
-                self.modal = Some(Modal::TableLimitInput { value });
+                self.modal = Some(Modal::TableLimitInput { value, cursor });
             }
             KeyCode::Char('c')
                 if state.focus == DatabaseFocus::WorkspaceBody
@@ -427,7 +429,9 @@ impl App {
             Modal::DatabaseVisibility(mut form) => {
                 self.handle_database_visibility_key(&mut form, key)
             }
-            Modal::TableLimitInput { value } => self.handle_table_limit_input_key(value, key).await,
+            Modal::TableLimitInput { value, cursor } => {
+                self.handle_table_limit_input_key(value, cursor, key).await
+            }
             Modal::NewConnection(mut form) => {
                 self.handle_new_connection_form_key(&mut form, key).await
             }
@@ -579,18 +583,24 @@ impl App {
         }
     }
 
-    async fn handle_table_limit_input_key(&mut self, mut value: String, key: KeyEvent) {
+    async fn handle_table_limit_input_key(
+        &mut self,
+        mut value: String,
+        mut cursor: usize,
+        key: KeyEvent,
+    ) {
+        cursor = cursor.min(value.len());
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {}
             KeyCode::Enter => {
                 let Ok(limit) = value.parse::<usize>() else {
                     self.notify_error("limit must be a positive number");
-                    self.modal = Some(Modal::TableLimitInput { value });
+                    self.modal = Some(Modal::TableLimitInput { value, cursor });
                     return;
                 };
                 if limit == 0 {
                     self.notify_error("limit must be greater than 0");
-                    self.modal = Some(Modal::TableLimitInput { value });
+                    self.modal = Some(Modal::TableLimitInput { value, cursor });
                     return;
                 }
 
@@ -601,15 +611,33 @@ impl App {
                 self.load_selected_table_page(state, PageRequest::Limit(limit))
                     .await;
             }
+            KeyCode::Left => {
+                cursor = cursor.saturating_sub(1);
+                self.modal = Some(Modal::TableLimitInput { value, cursor });
+            }
+            KeyCode::Right => {
+                cursor = (cursor + 1).min(value.len());
+                self.modal = Some(Modal::TableLimitInput { value, cursor });
+            }
             KeyCode::Backspace => {
-                value.pop();
-                self.modal = Some(Modal::TableLimitInput { value });
+                if cursor > 0 {
+                    value.remove(cursor - 1);
+                    cursor -= 1;
+                }
+                self.modal = Some(Modal::TableLimitInput { value, cursor });
+            }
+            KeyCode::Delete => {
+                if cursor < value.len() {
+                    value.remove(cursor);
+                }
+                self.modal = Some(Modal::TableLimitInput { value, cursor });
             }
             KeyCode::Char(char) if char.is_ascii_digit() => {
-                value.push(char);
-                self.modal = Some(Modal::TableLimitInput { value });
+                value.insert(cursor, char);
+                cursor += 1;
+                self.modal = Some(Modal::TableLimitInput { value, cursor });
             }
-            _ => self.modal = Some(Modal::TableLimitInput { value }),
+            _ => self.modal = Some(Modal::TableLimitInput { value, cursor }),
         }
     }
 
