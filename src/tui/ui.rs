@@ -346,56 +346,70 @@ fn render_table_data(
         let available_column_width = table_area.width.saturating_sub(6).max(1);
         sync_data_column_offset(state, &data, visible_rows, available_column_width);
         let column_start = state.data_column_offset;
-        let visible_columns =
+        let mut visible_columns =
             visible_data_columns(&data, column_start, visible_rows, available_column_width);
+        while visible_columns.len() > 1
+            && visible_columns
+                .iter()
+                .map(|(_, width)| *width)
+                .sum::<u16>()
+                .saturating_add(visible_columns.len() as u16)
+                > available_column_width
+        {
+            visible_columns.pop();
+        }
 
         let mut widths = vec![Constraint::Length(6)];
-        widths.extend(
-            visible_columns
-                .iter()
-                .map(|(_, width)| Constraint::Length(*width)),
-        );
-        let header = Row::new(
-            std::iter::once(
-                Cell::from("#").style(
-                    Style::default()
-                        .fg(Color::Yellow)
-                        .add_modifier(Modifier::BOLD),
-                ),
-            )
-            .chain(visible_columns.iter().map(|(column_index, _)| {
+        for (_, width) in &visible_columns {
+            widths.push(Constraint::Length(1));
+            widths.push(Constraint::Length(*width));
+        }
+
+        let grid_style = Style::default().fg(Color::DarkGray);
+        let mut header_cells = vec![
+            Cell::from("#").style(
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ];
+        for (column_index, _) in &visible_columns {
+            header_cells.push(Cell::from("│").style(grid_style));
+            header_cells.push(
                 Cell::from(data.columns[*column_index].clone()).style(
                     Style::default()
                         .fg(Color::Yellow)
                         .add_modifier(Modifier::BOLD),
-                )
-            })),
-        );
+                ),
+            );
+        }
+        let header = Row::new(header_cells);
         let rows = visible_rows
             .iter()
             .enumerate()
             .map(|(visible_row_index, row)| {
                 let row_index = row_start + visible_row_index;
-                Row::new(
-                    std::iter::once(Cell::from((data.offset + row_index + 1).to_string())).chain(
-                        visible_columns.iter().map(|(column_index, _)| {
-                            let value = row.get(*column_index).map(String::as_str).unwrap_or("");
-                            let selected = state.focus == DatabaseFocus::WorkspaceBody
-                                && state.workspace_tab == WorkspaceTab::Data
-                                && state.selected_data_row == row_index
-                                && state.selected_data_column == *column_index;
-                            let style = if selected {
-                                Style::default()
-                                    .fg(Color::Black)
-                                    .bg(Color::Cyan)
-                                    .add_modifier(Modifier::BOLD)
-                            } else {
-                                Style::default()
-                            };
-                            Cell::from(value.to_string()).style(style)
-                        }),
-                    ),
-                )
+                let mut cells = vec![Cell::from((data.offset + row_index + 1).to_string())];
+
+                for (column_index, _) in &visible_columns {
+                    let value = row.get(*column_index).map(String::as_str).unwrap_or("");
+                    let selected = state.focus == DatabaseFocus::WorkspaceBody
+                        && state.workspace_tab == WorkspaceTab::Data
+                        && state.selected_data_row == row_index
+                        && state.selected_data_column == *column_index;
+                    let style = if selected {
+                        Style::default()
+                            .fg(Color::Black)
+                            .bg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default()
+                    };
+                    cells.push(Cell::from("│").style(grid_style));
+                    cells.push(Cell::from(value.to_string()).style(style));
+                }
+
+                Row::new(cells)
             });
 
         let table = Table::new(rows, widths).header(header);
