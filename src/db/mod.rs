@@ -24,6 +24,15 @@ pub trait DatabaseDriver {
         database: &'a str,
         entity: &'a DatabaseEntity,
     ) -> MetadataFuture<'a, TableProperties>;
+    fn table_data<'a>(
+        &'a self,
+        connection: &'a Connection,
+        database: &'a str,
+        entity: &'a DatabaseEntity,
+        columns: &'a [TableColumn],
+        limit: usize,
+        offset: usize,
+    ) -> MetadataFuture<'a, TableData>;
 }
 
 pub(super) type MetadataFuture<'a, T> =
@@ -55,6 +64,14 @@ pub struct TableProperties {
     pub columns: Vec<TableColumn>,
     pub indexes: Vec<TableIndex>,
     pub info: Vec<TableInfoItem>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TableData {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+    pub limit: usize,
+    pub offset: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,6 +145,21 @@ pub async fn table_properties(
     let driver = driver_for_connection(connection)?;
     driver
         .table_properties(connection, database, entity)
+        .await
+        .map_err(short_error)
+}
+
+pub async fn table_data(
+    connection: &Connection,
+    database: &str,
+    entity: &DatabaseEntity,
+    columns: &[TableColumn],
+    limit: usize,
+    offset: usize,
+) -> Result<TableData, String> {
+    let driver = driver_for_connection(connection)?;
+    driver
+        .table_data(connection, database, entity, columns, limit, offset)
         .await
         .map_err(short_error)
 }

@@ -1,6 +1,6 @@
 use crate::{
     connections::Connection,
-    db::{DatabaseEntity, TableProperties},
+    db::{DatabaseEntity, TableData, TableProperties},
 };
 
 #[derive(Debug, Clone)]
@@ -14,6 +14,7 @@ pub struct DatabaseViewState {
     pub table_properties_tab: TablePropertiesTab,
     pub selected_entity: Option<SelectedEntity>,
     pub selected_table_properties: Option<TableProperties>,
+    pub selected_table_data: Option<TableData>,
     pub databases: Vec<DatabaseNode>,
     pub selected_row: usize,
 }
@@ -95,6 +96,7 @@ impl DatabaseViewState {
             table_properties_tab: TablePropertiesTab::Structure,
             selected_entity: None,
             selected_table_properties: None,
+            selected_table_data: None,
             databases: databases
                 .into_iter()
                 .map(|name| DatabaseNode {

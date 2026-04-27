@@ -1,13 +1,13 @@
 use sqlx::{
-    Connection as _,
+    Connection as _, Row,
     postgres::{PgConnectOptions, PgConnection},
 };
 
 use crate::{
     connections::Connection,
     db::{
-        DatabaseDriver, DatabaseEntity, DatabaseEntityKind, TableColumn, TableIndex, TableInfoItem,
-        TableProperties,
+        DatabaseDriver, DatabaseEntity, DatabaseEntityKind, TableColumn, TableData, TableIndex,
+        TableInfoItem, TableProperties,
     },
 };
 
@@ -203,6 +203,72 @@ impl DatabaseDriver for PostgresDriver {
             })
         })
     }
+
+    fn table_data<'a>(
+        &'a self,
+        connection: &'a Connection,
+        database: &'a str,
+        entity: &'a DatabaseEntity,
+        columns: &'a [TableColumn],
+        limit: usize,
+        offset: usize,
+    ) -> super::MetadataFuture<'a, TableData> {
+        Box::pin(async move {
+            if columns.is_empty() {
+                return Ok(TableData {
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    limit,
+                    offset,
+                });
+            }
+
+            let mut connection = connect(connection, Some(database)).await?;
+            let select_columns = columns
+                .iter()
+                .map(|column| {
+                    let column_name = quote_identifier(&column.name);
+                    format!("{column_name}::text AS {column_name}")
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "SELECT {select_columns} FROM {} LIMIT {limit} OFFSET {offset}",
+                quote_identifier(&entity.name)
+            );
+            let rows = sqlx::query(&sql)
+                .fetch_all(&mut connection)
+                .await
+                .map_err(|error| error.to_string())?
+                .into_iter()
+                .map(|row| {
+                    (0..columns.len())
+                        .map(|index| {
+                            row.try_get::<Option<String>, _>(index)
+                                .ok()
+                                .flatten()
+                                .unwrap_or_else(|| "NULL".to_string())
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>();
+            connection
+                .close()
+                .await
+                .map_err(|error| error.to_string())?;
+
+            Ok(TableData {
+                columns: columns.iter().map(|column| column.name.clone()).collect(),
+                rows,
+                limit,
+                offset,
+            })
+        })
+    }
+}
+
+fn quote_identifier(value: &str) -> String {
+    format!("\"{}\"", value.replace('"', "\"\""))
 }
 
 async fn connect(connection: &Connection, database: Option<&str>) -> Result<PgConnection, String> {

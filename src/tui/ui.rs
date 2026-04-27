@@ -3,7 +3,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Position, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Clear, List, ListItem, Paragraph, Wrap},
+    widgets::{Block, Cell, Clear, List, ListItem, Paragraph, Row, Table, Wrap},
 };
 
 use crate::{
@@ -278,22 +278,7 @@ fn render_workspace_body(frame: &mut Frame, state: &DatabaseViewState, area: Rec
 
     match state.workspace_tab {
         WorkspaceTab::Data => {
-            let text = vec![
-                Line::from(Span::styled(
-                    entity_title,
-                    Style::default().add_modifier(Modifier::BOLD),
-                )),
-                Line::from(""),
-                Line::from("Not implemented"),
-                Line::from(""),
-                Line::from("Tab: next view | Shift+Tab: previous view"),
-            ];
-            frame.render_widget(
-                Paragraph::new(text)
-                    .alignment(Alignment::Center)
-                    .wrap(Wrap { trim: true }),
-                inner,
-            );
+            render_table_data(frame, state, &entity_title, inner);
         }
         WorkspaceTab::TableProperties => render_table_properties(frame, state, inner),
     }
@@ -314,6 +299,65 @@ fn workspace_body_title(state: &DatabaseViewState) -> String {
     } else {
         format!(" {title} ")
     }
+}
+
+fn render_table_data(frame: &mut Frame, state: &DatabaseViewState, entity_title: &str, area: Rect) {
+    let [table_area, footer_area] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+    let Some(data) = &state.selected_table_data else {
+        frame.render_widget(
+            Paragraph::new(vec![
+                Line::from(Span::styled(
+                    entity_title.to_string(),
+                    Style::default().add_modifier(Modifier::BOLD),
+                )),
+                Line::from(""),
+                Line::from("No data loaded."),
+            ])
+            .alignment(Alignment::Center)
+            .wrap(Wrap { trim: true }),
+            table_area,
+        );
+        frame.render_widget(Paragraph::new("offset: 0 | limit: 100"), footer_area);
+        return;
+    };
+
+    if data.columns.is_empty() {
+        frame.render_widget(
+            Paragraph::new("No columns to display.")
+                .alignment(Alignment::Center)
+                .wrap(Wrap { trim: true }),
+            table_area,
+        );
+    } else {
+        let widths = data
+            .columns
+            .iter()
+            .map(|_| Constraint::Min(12))
+            .collect::<Vec<_>>();
+        let header = Row::new(data.columns.iter().map(|column| {
+            Cell::from(truncate(column, 20)).style(
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            )
+        }));
+        let rows = data
+            .rows
+            .iter()
+            .map(|row| Row::new(row.iter().map(|value| Cell::from(truncate(value, 32)))));
+
+        let table = Table::new(rows, widths)
+            .header(header)
+            .block(Block::bordered().title(entity_title.to_string()));
+        frame.render_widget(table, table_area);
+    }
+
+    frame.render_widget(
+        Paragraph::new(format!("offset: {} | limit: {}", data.offset, data.limit))
+            .alignment(Alignment::Right),
+        footer_area,
+    );
 }
 
 fn render_table_properties(frame: &mut Frame, state: &DatabaseViewState, area: Rect) {

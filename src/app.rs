@@ -11,7 +11,7 @@ use crate::{
         DatabaseFocus, DatabaseViewState, DatabaseVisibilityForm, LeftTab, SelectedEntity,
         TablePropertiesTab, WorkspaceTab,
     },
-    db::{list_databases, list_entities, table_properties, test_connection},
+    db::{list_databases, list_entities, table_data, table_properties, test_connection},
     notifications::Notifications,
     settings::{ProjectSettings, save_settings},
 };
@@ -740,9 +740,30 @@ impl App {
                     match table_properties(&state.connection, &entity.database, &properties_entity)
                         .await
                     {
-                        Ok(properties) => state.selected_table_properties = Some(properties),
+                        Ok(properties) => {
+                            match table_data(
+                                &state.connection,
+                                &entity.database,
+                                &properties_entity,
+                                &properties.columns,
+                                100,
+                                0,
+                            )
+                            .await
+                            {
+                                Ok(data) => state.selected_table_data = Some(data),
+                                Err(error) => {
+                                    state.selected_table_data = None;
+                                    self.notify_error(format!(
+                                        "failed to load table data: {error}"
+                                    ));
+                                }
+                            }
+                            state.selected_table_properties = Some(properties);
+                        }
                         Err(error) => {
                             state.selected_table_properties = None;
+                            state.selected_table_data = None;
                             self.notify_error(format!("failed to load table properties: {error}"));
                         }
                     }

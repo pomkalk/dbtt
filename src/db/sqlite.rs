@@ -1,10 +1,10 @@
-use sqlx::{Connection as _, sqlite::SqliteConnection};
+use sqlx::{Connection as _, Row, sqlite::SqliteConnection};
 
 use crate::{
     connections::Connection,
     db::{
-        DatabaseDriver, DatabaseEntity, DatabaseEntityKind, TableColumn, TableIndex, TableInfoItem,
-        TableProperties,
+        DatabaseDriver, DatabaseEntity, DatabaseEntityKind, TableColumn, TableData, TableIndex,
+        TableInfoItem, TableProperties,
     },
 };
 
@@ -164,6 +164,71 @@ impl DatabaseDriver for SqliteDriver {
                         value: row_count,
                     },
                 ],
+            })
+        })
+    }
+
+    fn table_data<'a>(
+        &'a self,
+        connection: &'a Connection,
+        _database: &'a str,
+        entity: &'a DatabaseEntity,
+        columns: &'a [TableColumn],
+        limit: usize,
+        offset: usize,
+    ) -> super::MetadataFuture<'a, TableData> {
+        Box::pin(async move {
+            if columns.is_empty() {
+                return Ok(TableData {
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    limit,
+                    offset,
+                });
+            }
+
+            let url = sqlite_url(connection)?;
+            let mut connection = SqliteConnection::connect(&url)
+                .await
+                .map_err(|error| error.to_string())?;
+            let select_columns = columns
+                .iter()
+                .map(|column| {
+                    let column_name = quote_identifier(&column.name);
+                    format!("CAST({column_name} AS TEXT) AS {column_name}")
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "SELECT {select_columns} FROM {} LIMIT {limit} OFFSET {offset}",
+                quote_identifier(&entity.name)
+            );
+            let rows = sqlx::query(&sql)
+                .fetch_all(&mut connection)
+                .await
+                .map_err(|error| error.to_string())?
+                .into_iter()
+                .map(|row| {
+                    (0..columns.len())
+                        .map(|index| {
+                            row.try_get::<Option<String>, _>(index)
+                                .ok()
+                                .flatten()
+                                .unwrap_or_else(|| "NULL".to_string())
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>();
+            connection
+                .close()
+                .await
+                .map_err(|error| error.to_string())?;
+
+            Ok(TableData {
+                columns: columns.iter().map(|column| column.name.clone()).collect(),
+                rows,
+                limit,
+                offset,
             })
         })
     }
