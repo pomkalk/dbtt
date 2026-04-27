@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::widgets::ListState;
+use tokio::task::JoinHandle;
 
 use crate::{
     bindings::{self, Action},
@@ -13,7 +14,8 @@ use crate::{
         WorkspaceTab,
     },
     db::{
-        list_databases, list_entities, table_count, table_data, table_properties, test_connection,
+        TableColumn, TableData, list_databases, list_entities, table_count, table_data,
+        table_properties, test_connection,
     },
     notifications::Notifications,
     settings::{ProjectSettings, TableSettings, save_settings},
@@ -29,7 +31,22 @@ pub struct App {
     pub notifications: Notifications,
     pub settings: ProjectSettings,
     pub show_help: bool,
+    pending_table_data: Option<PendingTableData>,
     should_quit: bool,
+}
+
+#[derive(Debug)]
+struct PendingTableData {
+    target: PendingTableDataTarget,
+    handle: JoinHandle<Result<TableData, String>>,
+}
+
+#[derive(Debug, Clone)]
+struct PendingTableDataTarget {
+    connection_id: String,
+    database: String,
+    entity: String,
+    reset_cursor: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -97,12 +114,39 @@ impl App {
             notifications: Notifications::default(),
             settings,
             show_help: false,
+            pending_table_data: None,
             should_quit: false,
         }
     }
 
     pub fn should_quit(&self) -> bool {
         self.should_quit
+    }
+
+    pub async fn tick(&mut self) {
+        if let View::Database(state) = &mut self.view {
+            if state.is_loading_table_data {
+                state.table_loading_frame = state.table_loading_frame.wrapping_add(1);
+            }
+        }
+
+        let Some(pending) = self
+            .pending_table_data
+            .as_ref()
+            .filter(|pending| pending.handle.is_finished())
+        else {
+            return;
+        };
+        let target = pending.target.clone();
+        let Some(pending) = self.pending_table_data.take() else {
+            return;
+        };
+
+        let result = match pending.handle.await {
+            Ok(result) => result,
+            Err(error) => Err(error.to_string()),
+        };
+        self.apply_table_data_result(target, result);
     }
 
     pub async fn handle_key(&mut self, key: KeyEvent) {
@@ -1272,6 +1316,92 @@ impl App {
         }
     }
 
+    fn start_table_data_load(
+        &mut self,
+        state: &mut DatabaseViewState,
+        database: String,
+        entity: crate::db::DatabaseEntity,
+        columns: Vec<TableColumn>,
+        limit: usize,
+        offset: usize,
+        reset_cursor: bool,
+    ) {
+        let connection = state.connection.clone();
+        let filter = state.table_filter.clone();
+        let sort = state.table_sort.clone();
+        state.is_loading_table_data = true;
+        state.table_loading_frame = 0;
+        state.selected_table_data = None;
+        if reset_cursor {
+            state.selected_data_row = 0;
+            state.selected_data_column = 0;
+            state.data_row_offset = 0;
+            state.data_column_offset = 0;
+        }
+
+        let target = PendingTableDataTarget {
+            connection_id: connection.id.clone(),
+            database: database.clone(),
+            entity: entity.name.clone(),
+            reset_cursor,
+        };
+        let handle = tokio::spawn(async move {
+            table_data(
+                &connection,
+                &database,
+                &entity,
+                &columns,
+                limit,
+                offset,
+                &filter,
+                &sort,
+            )
+            .await
+        });
+        self.pending_table_data = Some(PendingTableData { target, handle });
+    }
+
+    fn apply_table_data_result(
+        &mut self,
+        target: PendingTableDataTarget,
+        result: Result<TableData, String>,
+    ) {
+        match &mut self.view {
+            View::Database(state)
+                if state.connection.id == target.connection_id
+                    && state.selected_entity.as_ref().is_some_and(|entity| {
+                        entity.database == target.database && entity.name == target.entity
+                    }) =>
+            {
+                state.is_loading_table_data = false;
+                state.table_loading_frame = 0;
+                match result {
+                    Ok(data) => {
+                        state.selected_table_data = Some(data);
+                        if target.reset_cursor {
+                            state.selected_data_row = 0;
+                            state.selected_data_column = 0;
+                        } else {
+                            state.selected_data_row = state.selected_data_row.min(
+                                state
+                                    .selected_table_data
+                                    .as_ref()
+                                    .map_or(0, |data| data.rows.len().saturating_sub(1)),
+                            );
+                        }
+                        state.data_row_offset = 0;
+                        state.data_column_offset = 0;
+                    }
+                    Err(error) => {
+                        state.selected_table_data = None;
+                        self.notify_error(format!("failed to load table data: {error}"));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn move_data_cursor_half_page(&self, state: &mut DatabaseViewState, down: bool) {
         let step = (state.data_visible_row_count / 2).max(1);
         if down {
@@ -1322,36 +1452,19 @@ impl App {
 
         match table_properties(&state.connection, &entity.database, &db_entity).await {
             Ok(properties) => {
-                match table_data(
-                    &state.connection,
-                    &entity.database,
-                    &db_entity,
-                    &properties.columns,
+                let columns = properties.columns.clone();
+                state.selected_table_properties = Some(properties);
+                state.table_count = None;
+                self.start_table_data_load(
+                    &mut state,
+                    entity.database.clone(),
+                    db_entity,
+                    columns,
                     limit,
                     offset,
-                    &state.table_filter,
-                    &state.table_sort,
-                )
-                .await
-                {
-                    Ok(data) => {
-                        state.selected_table_data = Some(data);
-                        state.selected_data_row = state.selected_data_row.min(
-                            state
-                                .selected_table_data
-                                .as_ref()
-                                .map_or(0, |data| data.rows.len().saturating_sub(1)),
-                        );
-                        state.selected_table_properties = Some(properties);
-                        state.data_row_offset = 0;
-                        state.data_column_offset = 0;
-                        state.table_count = None;
-                        self.notify_success("table refreshed");
-                    }
-                    Err(error) => {
-                        self.notify_error(format!("failed to refresh table data: {error}"))
-                    }
-                }
+                    false,
+                );
+                self.notify_success("table refresh started");
             }
             Err(error) => self.notify_error(format!("failed to refresh table properties: {error}")),
         }
@@ -1399,27 +1512,15 @@ impl App {
             name: entity.name.clone(),
             kind: entity.kind,
         };
-        match table_data(
-            &state.connection,
-            &entity.database,
-            &db_entity,
-            &properties.columns,
+        self.start_table_data_load(
+            &mut state,
+            entity.database,
+            db_entity,
+            properties.columns,
             limit,
             offset,
-            &state.table_filter,
-            &state.table_sort,
-        )
-        .await
-        {
-            Ok(data) => {
-                state.selected_table_data = Some(data);
-                state.selected_data_row = 0;
-                state.selected_data_column = 0;
-                state.data_row_offset = 0;
-                state.data_column_offset = 0;
-            }
-            Err(error) => self.notify_error(format!("failed to load table data: {error}")),
-        }
+            true,
+        );
         self.view = View::Database(state);
     }
 
@@ -1580,34 +1681,18 @@ impl App {
                         .await
                     {
                         Ok(properties) => {
-                            match table_data(
-                                &state.connection,
-                                &entity.database,
-                                &properties_entity,
-                                &properties.columns,
+                            let columns = properties.columns.clone();
+                            state.selected_table_properties = Some(properties);
+                            state.table_count = None;
+                            self.start_table_data_load(
+                                &mut state,
+                                entity.database.clone(),
+                                properties_entity,
+                                columns,
                                 100,
                                 0,
-                                &state.table_filter,
-                                &state.table_sort,
-                            )
-                            .await
-                            {
-                                Ok(data) => {
-                                    state.selected_table_data = Some(data);
-                                    state.selected_data_row = 0;
-                                    state.selected_data_column = 0;
-                                    state.data_row_offset = 0;
-                                    state.data_column_offset = 0;
-                                    state.table_count = None;
-                                }
-                                Err(error) => {
-                                    state.selected_table_data = None;
-                                    self.notify_error(format!(
-                                        "failed to load table data: {error}"
-                                    ));
-                                }
-                            }
-                            state.selected_table_properties = Some(properties);
+                                true,
+                            );
                         }
                         Err(error) => {
                             state.selected_table_properties = None;

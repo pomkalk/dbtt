@@ -18,6 +18,7 @@ pub async fn run(mut app: App) -> Result<()> {
 
 async fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
     while !app.should_quit() {
+        app.tick().await;
         terminal.draw(|frame| ui::render(frame, app))?;
 
         if event::poll(Duration::from_millis(100))? {

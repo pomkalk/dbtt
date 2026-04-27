@@ -323,6 +323,35 @@ fn render_table_data(
             Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
         (table_area, Rect::default(), footer_area)
     };
+    if state.is_loading_table_data {
+        let spinner = ["|", "/", "-", "\\"][state.table_loading_frame % 4];
+        frame.render_widget(
+            Paragraph::new(vec![
+                Line::from(Span::styled(
+                    entity_title.to_string(),
+                    Style::default().add_modifier(Modifier::BOLD),
+                )),
+                Line::from(""),
+                Line::from(Span::styled(
+                    format!("{spinner} Loading table data..."),
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                )),
+                Line::from(""),
+                Line::from("The query is still running. You can keep using the UI."),
+            ])
+            .alignment(Alignment::Center)
+            .wrap(Wrap { trim: true }),
+            table_area,
+        );
+        frame.render_widget(
+            Paragraph::new("loading...").alignment(Alignment::Right),
+            footer_area,
+        );
+        return;
+    }
+
     let Some(data) = state.selected_table_data.clone() else {
         frame.render_widget(
             Paragraph::new(vec![
