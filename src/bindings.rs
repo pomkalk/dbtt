@@ -85,8 +85,16 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "focus previous column",
     },
     Binding {
-        keys: "j/k",
-        description: "move in focused list",
+        keys: "Ctrl+O",
+        description: "focus database navigation",
+    },
+    Binding {
+        keys: "h/j/k/l",
+        description: "move in navigation or data table",
+    },
+    Binding {
+        keys: "arrows",
+        description: "move in navigation or data table",
     },
     Binding {
         keys: "n/p",
@@ -114,7 +122,7 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
     },
     Binding {
         keys: "i/Enter",
-        description: "inspect selected cell",
+        description: "inspect selected cell or enter focused workspace",
     },
     Binding {
         keys: "e",
@@ -153,6 +161,10 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "filter by selected column/cell value",
     },
     Binding {
+        keys: "Ctrl+F",
+        description: "filter database navigation",
+    },
+    Binding {
         keys: "l/Enter",
         description: "open or select database node",
     },
@@ -166,7 +178,11 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
     },
     Binding {
         keys: "1/2/3",
-        description: "switch left tab",
+        description: "switch left/property tabs",
+    },
+    Binding {
+        keys: "1/2",
+        description: "switch workspace data/properties tabs",
     },
     Binding {
         keys: "Q",
@@ -202,6 +218,286 @@ pub const MODAL_BINDINGS: &[Binding] = &[
     Binding {
         keys: "R",
         description: "refresh current view",
+    },
+];
+
+pub const CONNECTION_INFO_BINDINGS: &[Binding] = &[
+    Binding {
+        keys: "Esc/q/Enter",
+        description: "close",
+    },
+    Binding {
+        keys: "?",
+        description: "help",
+    },
+];
+
+pub const NOTIFICATION_HISTORY_BINDINGS: &[Binding] = &[
+    Binding {
+        keys: "j/k",
+        description: "select notification",
+    },
+    Binding {
+        keys: "arrows",
+        description: "select notification",
+    },
+    Binding {
+        keys: "Enter",
+        description: "open selected notification details",
+    },
+    Binding {
+        keys: "Esc/q",
+        description: "close",
+    },
+];
+
+pub const DATABASE_VISIBILITY_BINDINGS: &[Binding] = &[
+    Binding {
+        keys: "j/k",
+        description: "move",
+    },
+    Binding {
+        keys: "arrows",
+        description: "move",
+    },
+    Binding {
+        keys: "Space",
+        description: "toggle database",
+    },
+    Binding {
+        keys: "Enter",
+        description: "save",
+    },
+    Binding {
+        keys: "Esc/q",
+        description: "cancel",
+    },
+];
+
+pub const TABLE_COLUMNS_BINDINGS: &[Binding] = &[
+    Binding {
+        keys: "j/k",
+        description: "move",
+    },
+    Binding {
+        keys: "arrows",
+        description: "move",
+    },
+    Binding {
+        keys: "J/K",
+        description: "reorder selected column",
+    },
+    Binding {
+        keys: "Space",
+        description: "toggle visibility",
+    },
+    Binding {
+        keys: "Enter",
+        description: "save",
+    },
+    Binding {
+        keys: "Esc/q",
+        description: "cancel",
+    },
+];
+
+pub const TABLE_QUERY_BINDINGS: &[Binding] = &[
+    Binding {
+        keys: "Tab",
+        description: "switch field or accept completion",
+    },
+    Binding {
+        keys: "Shift+Tab",
+        description: "switch field",
+    },
+    Binding {
+        keys: "Ctrl+N/P",
+        description: "next/previous completion",
+    },
+    Binding {
+        keys: "Enter",
+        description: "newline in filter or accept completion",
+    },
+    Binding {
+        keys: "Ctrl+S",
+        description: "apply filter and sort",
+    },
+    Binding {
+        keys: "Esc/q",
+        description: "cancel",
+    },
+];
+
+pub const NEW_ROW_BINDINGS: &[Binding] = &[
+    Binding {
+        keys: "j/k",
+        description: "move between fields",
+    },
+    Binding {
+        keys: "Tab",
+        description: "next field",
+    },
+    Binding {
+        keys: "Shift+Tab",
+        description: "previous field",
+    },
+    Binding {
+        keys: "Left/Right",
+        description: "move cursor in value",
+    },
+    Binding {
+        keys: "Ctrl+U",
+        description: "set NULL",
+    },
+    Binding {
+        keys: "Ctrl+N",
+        description: "open field actions",
+    },
+    Binding {
+        keys: "Ctrl+S",
+        description: "queue insert",
+    },
+    Binding {
+        keys: "Esc/q",
+        description: "cancel",
+    },
+];
+
+pub const CELL_EDIT_BINDINGS: &[Binding] = &[
+    Binding {
+        keys: "Left/Right",
+        description: "move cursor",
+    },
+    Binding {
+        keys: "Home/End",
+        description: "move to value edges",
+    },
+    Binding {
+        keys: "Backspace/Delete",
+        description: "delete character",
+    },
+    Binding {
+        keys: "Ctrl+U",
+        description: "set NULL",
+    },
+    Binding {
+        keys: "Enter",
+        description: "queue edit",
+    },
+    Binding {
+        keys: "Esc/q",
+        description: "cancel",
+    },
+];
+
+pub const CELL_DETAILS_BINDINGS: &[Binding] = &[
+    Binding {
+        keys: "h/j/k/l",
+        description: "scroll value",
+    },
+    Binding {
+        keys: "arrows",
+        description: "scroll value",
+    },
+    Binding {
+        keys: "J",
+        description: "pretty-print JSON",
+    },
+    Binding {
+        keys: "Esc/q/Enter",
+        description: "close",
+    },
+];
+
+pub const PENDING_TABLE_CHANGES_BINDINGS: &[Binding] = &[
+    Binding {
+        keys: "j/k",
+        description: "select change",
+    },
+    Binding {
+        keys: "arrows",
+        description: "select change",
+    },
+    Binding {
+        keys: "d",
+        description: "remove selected change",
+    },
+    Binding {
+        keys: "Ctrl+S",
+        description: "execute all changes",
+    },
+    Binding {
+        keys: "Esc/q",
+        description: "cancel",
+    },
+];
+
+pub const TABLE_LIMIT_BINDINGS: &[Binding] = &[
+    Binding {
+        keys: "Left/Right",
+        description: "move cursor",
+    },
+    Binding {
+        keys: "Backspace/Delete",
+        description: "delete digit",
+    },
+    Binding {
+        keys: "Enter",
+        description: "apply limit",
+    },
+    Binding {
+        keys: "Esc/q",
+        description: "cancel",
+    },
+];
+
+pub const FILE_PICKER_BINDINGS: &[Binding] = &[
+    Binding {
+        keys: "j/k",
+        description: "move",
+    },
+    Binding {
+        keys: "arrows",
+        description: "move, open, or go parent",
+    },
+    Binding {
+        keys: "Backspace",
+        description: "go parent",
+    },
+    Binding {
+        keys: "h",
+        description: "toggle hidden files",
+    },
+    Binding {
+        keys: "Ctrl+F",
+        description: "filter files",
+    },
+    Binding {
+        keys: "l/Enter",
+        description: "open or select",
+    },
+    Binding {
+        keys: "Esc/q",
+        description: "cancel",
+    },
+];
+
+pub const TEXT_INPUT_BINDINGS: &[Binding] = &[
+    Binding {
+        keys: "Left/Right",
+        description: "move cursor",
+    },
+    Binding {
+        keys: "Home/End",
+        description: "move to value edges",
+    },
+    Binding {
+        keys: "Enter",
+        description: "save value",
+    },
+    Binding {
+        keys: "Esc",
+        description: "cancel",
     },
 ];
 

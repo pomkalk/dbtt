@@ -233,7 +233,9 @@ fn render_cell_edit_modal(frame: &mut Frame, form: &CellEditForm) {
         value_area,
     );
     frame.render_widget(
-        Paragraph::new("Enter: queue edit | Ctrl+U: set NULL | Left/Right: cursor | Esc/q: cancel"),
+        Paragraph::new(
+            "Enter: queue edit | Ctrl+U: NULL | Left/Right/Home/End: cursor | Esc/q: cancel",
+        ),
         help_area,
     );
 
@@ -270,7 +272,7 @@ fn render_new_row_modal(frame: &mut Frame, form: &NewRowForm) {
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), list_area);
     frame.render_widget(
         Paragraph::new(
-            "j/k: field | Ctrl+U: NULL | Ctrl+N: actions | Ctrl+S: queue insert | Esc/q: cancel",
+            "j/k or Tab: field | Left/Right: cursor | Ctrl+U: NULL | Ctrl+N: actions | Ctrl+S: queue insert | Esc/q: cancel",
         ),
         help_area,
     );
@@ -406,7 +408,7 @@ fn render_pending_table_edits_modal(frame: &mut Frame, form: &PendingTableEditsF
         sql_area,
     );
     frame.render_widget(
-        Paragraph::new("j/k: select | d: remove | Ctrl+S: execute all | Esc/q: cancel"),
+        Paragraph::new("j/k or arrows: select | d: remove | Ctrl+S: execute all | Esc/q: cancel"),
         help_area,
     );
 }
@@ -544,7 +546,7 @@ fn render_table_columns_modal(frame: &mut Frame, form: &TableColumnsForm) {
     };
     lines.push(Line::from(""));
     lines.push(Line::from(
-        "j/k: move | J/K: reorder | Space: toggle | Enter: save | Esc/q: cancel",
+        "j/k or arrows: move | J/K: reorder | Space: toggle | Enter: save | Esc/q: cancel",
     ));
 
     let paragraph = Paragraph::new(lines)
@@ -595,7 +597,7 @@ fn render_table_query_modal(frame: &mut Frame, form: &TableQueryForm) {
 
     frame.render_widget(
         Paragraph::new(
-            "Tab: field/accept | Ctrl+N/P: completion | Ctrl+S: apply | Enter: newline/accept | Esc/q: cancel",
+            "Tab/Shift+Tab: field | Ctrl+N/P: completion | Ctrl+S: apply | Enter: newline/accept | Esc/q: cancel",
         ),
         help_area,
     );
@@ -686,7 +688,7 @@ fn render_table_limit_modal(frame: &mut Frame, value: &str, cursor: usize) {
         Line::from(""),
         Line::from(value.to_string()),
         Line::from(""),
-        Line::from("Left/Right: move | Enter: apply | Esc/q: cancel"),
+        Line::from("Left/Right: move | Backspace/Delete: delete | Enter: apply | Esc/q: cancel"),
     ];
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
     frame.set_cursor_position(Position::new(
@@ -729,7 +731,7 @@ fn render_database_visibility_modal(frame: &mut Frame, form: &DatabaseVisibility
 
     lines.push(Line::from(""));
     lines.push(Line::from(
-        "j/k: move | Space: toggle | Enter: save | Esc/q: cancel",
+        "j/k or arrows: move | Space: toggle | Enter: save | Esc/q: cancel",
     ));
 
     let paragraph = Paragraph::new(lines)
