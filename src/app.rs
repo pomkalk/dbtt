@@ -190,9 +190,8 @@ impl App {
             FormAction::Test => {
                 let connection = form.to_connection();
                 match test_connection(&connection).await {
-                    Ok(()) => {
-                        self.notify(format!("connection `{}` test succeeded", connection.name))
-                    }
+                    Ok(()) => self
+                        .notify_success(format!("connection `{}` test succeeded", connection.name)),
                     Err(error) => self.notify_error(format!(
                         "connection `{}` test failed: {error}",
                         connection.name
@@ -446,7 +445,9 @@ impl App {
         };
 
         match test_connection(&connection).await {
-            Ok(()) => self.notify(format!("connection `{}` test succeeded", connection.name)),
+            Ok(()) => {
+                self.notify_success(format!("connection `{}` test succeeded", connection.name))
+            }
             Err(error) => self.notify_error(format!(
                 "connection `{}` test failed: {error}",
                 connection.name
@@ -485,6 +486,10 @@ impl App {
 
     fn notify_error(&mut self, message: impl Into<String>) {
         self.notifications.push_error(message);
+    }
+
+    fn notify_success(&mut self, message: impl Into<String>) {
+        self.notifications.push_success(message);
     }
 
     fn open_notifications_history(&mut self) {

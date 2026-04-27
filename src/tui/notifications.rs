@@ -22,21 +22,23 @@ pub fn render(frame: &mut Frame, notifications: &Notifications) {
     for (index, notification) in notifications.items().iter().enumerate() {
         let area = notification_area(frame.area(), index as u16);
         frame.render_widget(Clear, area);
-        let (label, color) = notification_label(notification.kind);
-        let paragraph = Paragraph::new(Line::from(vec![
-            Span::styled(label, Style::default().fg(color)),
-            Span::raw(notification.message.clone()),
-        ]))
-        .block(Block::bordered())
-        .wrap(Wrap { trim: true });
+        let (title, color) = notification_title(notification.kind);
+        let paragraph = Paragraph::new(notification.message.clone())
+            .block(
+                Block::bordered()
+                    .title(Line::from(Span::styled(title, Style::default().fg(color)))),
+            )
+            .wrap(Wrap { trim: true });
         frame.render_widget(paragraph, area);
     }
 }
 
-fn notification_label(kind: NotificationKind) -> (&'static str, Color) {
+fn notification_title(kind: NotificationKind) -> (&'static str, Color) {
     match kind {
-        NotificationKind::Info => ("Info: ", Color::Cyan),
-        NotificationKind::Error => ("Error: ", Color::Red),
+        NotificationKind::Info => (" Info ", Color::Cyan),
+        NotificationKind::Error => (" Error ", Color::Red),
+        NotificationKind::Warning => (" Warning ", Color::Yellow),
+        NotificationKind::Success => (" Success ", Color::Green),
     }
 }
 

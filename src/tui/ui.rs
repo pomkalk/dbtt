@@ -311,6 +311,8 @@ fn render_notification_details_modal(frame: &mut Frame, app: &App, index: usize)
         .map(|notification| match notification.kind {
             NotificationKind::Info => " Notification details: info ",
             NotificationKind::Error => " Notification details: error ",
+            NotificationKind::Warning => " Notification details: warning ",
+            NotificationKind::Success => " Notification details: success ",
         })
         .unwrap_or(" Notification details ");
     let message = notification
@@ -812,6 +814,8 @@ fn notification_kind_label(kind: NotificationKind) -> &'static str {
     match kind {
         NotificationKind::Info => "Info: ",
         NotificationKind::Error => "Error: ",
+        NotificationKind::Warning => "Warning: ",
+        NotificationKind::Success => "Success: ",
     }
 }
 
@@ -819,6 +823,8 @@ fn notification_kind_color(kind: NotificationKind) -> Color {
     match kind {
         NotificationKind::Info => Color::Cyan,
         NotificationKind::Error => Color::Red,
+        NotificationKind::Warning => Color::Yellow,
+        NotificationKind::Success => Color::Green,
     }
 }
 

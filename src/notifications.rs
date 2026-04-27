@@ -14,6 +14,9 @@ pub struct Notification {
 pub enum NotificationKind {
     Info,
     Error,
+    #[allow(dead_code)]
+    Warning,
+    Success,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -38,6 +41,23 @@ impl Notifications {
         self.history.push(Notification {
             message: message.into(),
             kind: NotificationKind::Error,
+            created_at: Instant::now(),
+        });
+    }
+
+    #[allow(dead_code)]
+    pub fn push_warning(&mut self, message: impl Into<String>) {
+        self.history.push(Notification {
+            message: message.into(),
+            kind: NotificationKind::Warning,
+            created_at: Instant::now(),
+        });
+    }
+
+    pub fn push_success(&mut self, message: impl Into<String>) {
+        self.history.push(Notification {
+            message: message.into(),
+            kind: NotificationKind::Success,
             created_at: Instant::now(),
         });
     }
