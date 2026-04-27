@@ -29,7 +29,10 @@ pub enum View {
 
 #[derive(Debug, Clone)]
 pub enum Modal {
-    ConfirmDelete { connection_name: String },
+    ConfirmDelete {
+        connection_id: String,
+        connection_name: String,
+    },
     NewConnection(NewConnectionForm),
 }
 
@@ -106,27 +109,39 @@ impl App {
 
     fn handle_modal_key(&mut self, modal: Modal, key: KeyEvent) {
         match modal {
-            Modal::ConfirmDelete { connection_name } => {
-                self.handle_delete_modal_key(connection_name, key);
+            Modal::ConfirmDelete {
+                connection_id,
+                connection_name,
+            } => {
+                self.handle_delete_modal_key(connection_id, connection_name, key);
             }
             Modal::NewConnection(mut form) => self.handle_new_connection_form_key(&mut form, key),
         }
     }
 
-    fn handle_delete_modal_key(&mut self, connection_name: String, key: KeyEvent) {
+    fn handle_delete_modal_key(
+        &mut self,
+        connection_id: String,
+        connection_name: String,
+        key: KeyEvent,
+    ) {
         match bindings::modal_action_for_key(key) {
-            Action::Confirm => {
-                self.notify(format!(
-                    "delete connection `{connection_name}` is not implemented yet"
-                ));
-            }
+            Action::Confirm => self.delete_connection(&connection_id, &connection_name),
             Action::Cancel => self.notify("delete cancelled"),
             Action::ToggleHelp => {
-                self.modal = Some(Modal::ConfirmDelete { connection_name });
+                self.modal = Some(Modal::ConfirmDelete {
+                    connection_id,
+                    connection_name,
+                });
                 self.show_help = true;
             }
             Action::Quit => self.should_quit = true,
-            _ => self.modal = Some(Modal::ConfirmDelete { connection_name }),
+            _ => {
+                self.modal = Some(Modal::ConfirmDelete {
+                    connection_id,
+                    connection_name,
+                })
+            }
         }
     }
 
@@ -217,11 +232,38 @@ impl App {
     }
 
     fn confirm_delete_selected_connection(&mut self) {
-        match self.selected_connection_name() {
-            Some(connection_name) => {
-                self.modal = Some(Modal::ConfirmDelete { connection_name });
+        match self.selected_connection() {
+            Some(connection) => {
+                self.modal = Some(Modal::ConfirmDelete {
+                    connection_id: connection.id.clone(),
+                    connection_name: connection.name.clone(),
+                });
             }
             None => self.notify("no connection selected to delete"),
+        }
+    }
+
+    fn delete_connection(&mut self, connection_id: &str, connection_name: &str) {
+        let Some(index) = self
+            .connections
+            .iter()
+            .position(|connection| connection.id == connection_id)
+        else {
+            self.notify(format!("connection `{connection_name}` was not found"));
+            self.normalize_connection_selection();
+            return;
+        };
+
+        let removed = self.connections.remove(index);
+        self.normalize_connection_selection();
+
+        match save_connections(&self.project_path, &self.connections) {
+            Ok(()) => self.notify(format!("connection `{}` deleted", removed.name)),
+            Err(error) => {
+                self.connections.insert(index, removed);
+                self.connection_list_state.select(Some(index));
+                self.notify(format!("failed to delete connection: {error}"));
+            }
         }
     }
 
@@ -238,10 +280,28 @@ impl App {
     }
 
     fn selected_connection_name(&self) -> Option<String> {
+        self.selected_connection()
+            .map(|connection| connection.name.clone())
+    }
+
+    fn selected_connection(&self) -> Option<&Connection> {
         self.connection_list_state
             .selected()
             .and_then(|selected| self.connections.get(selected))
-            .map(|connection| connection.name.clone())
+    }
+
+    fn normalize_connection_selection(&mut self) {
+        if self.connections.is_empty() {
+            self.connection_list_state.select(None);
+            return;
+        }
+
+        let selected = self
+            .connection_list_state
+            .selected()
+            .unwrap_or(0)
+            .min(self.connections.len() - 1);
+        self.connection_list_state.select(Some(selected));
     }
 
     fn notify(&mut self, message: impl Into<String>) {

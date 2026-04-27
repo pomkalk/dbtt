@@ -141,7 +141,9 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
 
 fn render_modal(frame: &mut Frame, modal: &Modal) {
     match modal {
-        Modal::ConfirmDelete { connection_name } => {
+        Modal::ConfirmDelete {
+            connection_name, ..
+        } => {
             let area = centered_rect(52, 24, frame.area());
             frame.render_widget(Clear, area);
             let text = vec![

@@ -1,4 +1,4 @@
-use std::{fs, io, path::Path};
+use std::{collections::BTreeMap, fs, io, path::Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -26,15 +26,27 @@ pub struct Connection {
     pub ssh_private_key_passphrase: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize)]
 struct ConnectionsFile {
     #[serde(default)]
-    connections: Vec<ConnectionConfig>,
+    connections: ConnectionsConfig,
+}
+
+#[derive(Debug, Serialize)]
+struct SavedConnectionsFile {
+    connections: BTreeMap<String, ConnectionConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum ConnectionsConfig {
+    List(Vec<ConnectionConfig>),
+    Map(BTreeMap<String, ConnectionConfig>),
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 struct ConnectionConfig {
-    #[serde(default = "new_connection_id")]
+    #[serde(default = "new_connection_id", skip_serializing)]
     id: String,
     name: String,
     #[serde(default)]
@@ -82,16 +94,16 @@ pub fn load_connections(project_path: &Path) -> Result<Vec<Connection>, AppError
     let file = toml::from_str::<ConnectionsFile>(&content)
         .map_err(|source| AppError::ConnectionConfigParse { path, source })?;
 
-    Ok(file.connections.into_iter().map(Connection::from).collect())
+    Ok(file.connections.into_connections())
 }
 
 pub fn save_connections(project_path: &Path, connections: &[Connection]) -> Result<(), AppError> {
     let path = project_path.join(CONNECTIONS_FILE_NAME);
-    let file = ConnectionsFile {
+    let file = SavedConnectionsFile {
         connections: connections
             .iter()
             .cloned()
-            .map(ConnectionConfig::from)
+            .map(|connection| (connection.id.clone(), ConnectionConfig::from(connection)))
             .collect(),
     };
     let content =
@@ -125,6 +137,27 @@ impl From<ConnectionConfig> for Connection {
             ssh_private_key_path: config.ssh_private_key_path,
             ssh_private_key_passphrase: config.ssh_private_key_passphrase,
         }
+    }
+}
+
+impl ConnectionsConfig {
+    fn into_connections(self) -> Vec<Connection> {
+        match self {
+            Self::List(connections) => connections.into_iter().map(Connection::from).collect(),
+            Self::Map(connections) => connections
+                .into_iter()
+                .map(|(id, mut connection)| {
+                    connection.id = id;
+                    Connection::from(connection)
+                })
+                .collect(),
+        }
+    }
+}
+
+impl Default for ConnectionsConfig {
+    fn default() -> Self {
+        Self::Map(BTreeMap::new())
     }
 }
 
