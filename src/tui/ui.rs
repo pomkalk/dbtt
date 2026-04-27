@@ -13,6 +13,10 @@ use crate::{
         DB_KINDS, FormFocus, FormOverlay, FormTab, NewConnectionForm, SSH_AUTH_KINDS, SshAuthKind,
     },
     connections::Connection,
+    database_view::{
+        DatabaseFocus, DatabaseRow, DatabaseViewState, DatabaseVisibilityForm, LeftTab,
+    },
+    db::DatabaseEntityKind,
     file_picker::FilePickerState,
     notifications::NotificationKind,
 };
@@ -23,9 +27,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
 
     match app.view.clone() {
         View::Connections => render_connections(frame, app, body_area),
-        View::Database { connection_name } => {
-            render_database(frame, app, body_area, &connection_name)
-        }
+        View::Database(state) => render_database(frame, app, body_area, &state),
     }
 
     render_footer(frame, app, footer_area);
@@ -104,24 +106,195 @@ fn connection_item(connection: &Connection) -> ListItem<'static> {
     ]))
 }
 
-fn render_database(frame: &mut Frame, app: &App, area: Rect, connection_name: &str) {
-    let text = vec![
-        Line::from("Database view placeholder"),
-        Line::from(""),
-        Line::from(format!("Connected to: {connection_name}")),
-        Line::from(""),
-        Line::from("This view will be configured in the next steps."),
-    ];
+fn render_database_left(frame: &mut Frame, state: &DatabaseViewState, area: Rect) {
+    let title = if state.focus == DatabaseFocus::Left {
+        " Navigation * "
+    } else {
+        " Navigation "
+    };
+    let block = Block::bordered()
+        .title(title)
+        .border_style(focus_border_style(state.focus == DatabaseFocus::Left));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
 
-    let paragraph = Paragraph::new(text)
+    let [tabs_area, list_area] =
+        Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(inner);
+    render_database_tabs(frame, state.left_tab, tabs_area);
+
+    match state.left_tab {
+        LeftTab::Db => render_database_tree(frame, state, list_area),
+        LeftTab::Queries => {
+            render_empty_left_tab(frame, "Queries are not implemented yet.", list_area)
+        }
+        LeftTab::Export => {
+            render_empty_left_tab(frame, "Export is not implemented yet.", list_area)
+        }
+    }
+}
+
+fn render_database_right(frame: &mut Frame, state: &DatabaseViewState, area: Rect) {
+    let title = if state.focus == DatabaseFocus::Right {
+        " Workspace * "
+    } else {
+        " Workspace "
+    };
+    let paragraph = Paragraph::new("Main workspace will be implemented later.")
         .block(
             Block::bordered()
-                .title(" Database ")
-                .title_bottom(format!(" Project: {} ", app.project_path.display())),
+                .title(title)
+                .border_style(focus_border_style(state.focus == DatabaseFocus::Right)),
         )
         .alignment(Alignment::Center)
         .wrap(Wrap { trim: true });
     frame.render_widget(paragraph, area);
+}
+
+fn render_database_tabs(frame: &mut Frame, active_tab: LeftTab, area: Rect) {
+    let line = Line::from(vec![
+        Span::styled(" db [1] ", tab_style(active_tab == LeftTab::Db)),
+        Span::raw(" "),
+        Span::styled(" queries [2] ", tab_style(active_tab == LeftTab::Queries)),
+        Span::raw(" "),
+        Span::styled(" export [3] ", tab_style(active_tab == LeftTab::Export)),
+    ]);
+    frame.render_widget(Paragraph::new(line), area);
+}
+
+fn render_database_tree(frame: &mut Frame, state: &DatabaseViewState, area: Rect) {
+    let rows = state.rows();
+    let lines = if rows.is_empty() {
+        vec![Line::from(
+            "No databases selected. Press v to choose databases.",
+        )]
+    } else {
+        rows.iter()
+            .enumerate()
+            .map(|(row_index, row)| {
+                let focused = row_index == state.selected_row;
+                database_tree_line(state, *row, focused)
+            })
+            .collect::<Vec<_>>()
+    };
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
+}
+
+fn database_tree_line(state: &DatabaseViewState, row: DatabaseRow, focused: bool) -> Line<'static> {
+    let style = if focused && state.focus == DatabaseFocus::Left {
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+    };
+    match row {
+        DatabaseRow::Database(index) => {
+            let database = &state.databases[index];
+            let icon = if database.expanded { "▾" } else { "▸" };
+            Line::from(Span::styled(format!("{icon} {}", database.name), style))
+        }
+        DatabaseRow::TablesGroup(database_index) => {
+            let database = &state.databases[database_index];
+            let icon = if database.tables_expanded {
+                "▾"
+            } else {
+                "▸"
+            };
+            let count = database
+                .entities
+                .as_ref()
+                .map(|entities| {
+                    entities
+                        .iter()
+                        .filter(|entity| entity.kind == DatabaseEntityKind::Table)
+                        .count()
+                })
+                .unwrap_or(0);
+            Line::from(vec![
+                Span::raw("  ├─ "),
+                Span::styled(format!("{icon} tables ({count})"), style.fg(Color::Yellow)),
+            ])
+        }
+        DatabaseRow::ViewsGroup(database_index) => {
+            let database = &state.databases[database_index];
+            let icon = if database.views_expanded {
+                "▾"
+            } else {
+                "▸"
+            };
+            let count = database
+                .entities
+                .as_ref()
+                .map(|entities| {
+                    entities
+                        .iter()
+                        .filter(|entity| entity.kind == DatabaseEntityKind::View)
+                        .count()
+                })
+                .unwrap_or(0);
+            Line::from(vec![
+                Span::raw("  └─ "),
+                Span::styled(format!("{icon} views ({count})"), style.fg(Color::Yellow)),
+            ])
+        }
+        DatabaseRow::Table(database_index, entity_index)
+        | DatabaseRow::View(database_index, entity_index) => {
+            let entity = state.databases[database_index]
+                .entities
+                .as_ref()
+                .and_then(|entities| entities.get(entity_index));
+            let name = entity
+                .map(|entity| entity.name.clone())
+                .unwrap_or_else(|| "<missing>".to_string());
+            let color = entity
+                .map(|entity| match entity.kind {
+                    DatabaseEntityKind::Table => Color::White,
+                    DatabaseEntityKind::View => Color::Magenta,
+                })
+                .unwrap_or(Color::DarkGray);
+            Line::from(vec![
+                Span::raw("     ├─ "),
+                Span::styled(name, style.fg(color)),
+            ])
+        }
+    }
+}
+
+fn render_empty_left_tab(frame: &mut Frame, text: &'static str, area: Rect) {
+    let paragraph = Paragraph::new(text)
+        .alignment(Alignment::Center)
+        .wrap(Wrap { trim: true });
+    frame.render_widget(paragraph, area);
+}
+
+fn focus_border_style(focused: bool) -> Style {
+    if focused {
+        Style::default().fg(Color::Cyan)
+    } else {
+        Style::default()
+    }
+}
+
+fn render_database(frame: &mut Frame, _app: &App, area: Rect, state: &DatabaseViewState) {
+    let [title_area, content_area] =
+        Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(area);
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            state.connection.name.clone(),
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        )))
+        .alignment(Alignment::Center),
+        title_area,
+    );
+
+    let [left_area, right_area] =
+        Layout::horizontal([Constraint::Percentage(25), Constraint::Percentage(75)])
+            .areas(content_area);
+    render_database_left(frame, state, left_area);
+    render_database_right(frame, state, right_area);
 }
 
 fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
@@ -129,7 +302,9 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
         View::Connections => {
             "j/k: select | c/Enter: connect | n: new | e: edit | i: info | I: notifications | t: test | d: delete | h: help | q/Q: quit"
         }
-        View::Database { .. } => "Esc/q: connections | h: help | I: notifications | Q: quit",
+        View::Database(_) => {
+            "Tab/Shift+Tab: focus | j/k: move | Enter: open | v: visible DBs | 1/2/3: tabs | q: connections | Q: quit"
+        }
     };
 
     let footer = Paragraph::new(Line::from(Span::styled(
@@ -170,8 +345,52 @@ fn render_modal(frame: &mut Frame, app: &App, modal: &Modal) {
             }
             render_notifications_history_modal(frame, app, *selected, *details);
         }
+        Modal::DatabaseVisibility(form) => render_database_visibility_modal(frame, form),
         Modal::NewConnection(form) => render_new_connection_modal(frame, form),
     }
+}
+
+fn render_database_visibility_modal(frame: &mut Frame, form: &DatabaseVisibilityForm) {
+    let area = centered_rect(50, 58, frame.area());
+    frame.render_widget(Clear, area);
+
+    let mut lines = if form.databases.is_empty() {
+        vec![Line::from("No databases found.")]
+    } else {
+        form.databases
+            .iter()
+            .enumerate()
+            .map(|(index, database)| {
+                let focused = index == form.selected;
+                let style = if focused {
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default()
+                };
+                Line::from(vec![
+                    Span::styled(
+                        if focused { "> " } else { "  " },
+                        Style::default().fg(Color::Cyan),
+                    ),
+                    Span::styled(if database.checked { "[x] " } else { "[ ] " }, style),
+                    Span::styled(database.name.clone(), style),
+                ])
+            })
+            .collect::<Vec<_>>()
+    };
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(
+        "j/k: move | Space: toggle | Enter: save | Esc/q: cancel",
+    ));
+
+    let paragraph = Paragraph::new(lines)
+        .block(Block::bordered().title(" Visible databases "))
+        .wrap(Wrap { trim: true });
+    frame.render_widget(paragraph, area);
 }
 
 fn render_connection_info_modal(frame: &mut Frame, connection: &Connection) {
@@ -906,7 +1125,7 @@ fn render_help(frame: &mut Frame, app: &App) {
 
     let bindings = match app.view {
         View::Connections => CONNECTIONS_BINDINGS,
-        View::Database { .. } => DATABASE_BINDINGS,
+        View::Database(_) => DATABASE_BINDINGS,
     };
 
     let mut lines = vec![Line::from("Key bindings"), Line::from("")];

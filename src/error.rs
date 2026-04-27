@@ -50,6 +50,34 @@ pub enum AppError {
         #[source]
         source: io::Error,
     },
+
+    #[error("failed to read settings config {}: {source}", display_path(.path))]
+    SettingsRead {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    #[error("failed to parse settings config {}: {source}", display_path(.path))]
+    SettingsParse {
+        path: PathBuf,
+        #[source]
+        source: toml::de::Error,
+    },
+
+    #[error("failed to serialize settings config {}: {source}", display_path(.path))]
+    SettingsSerialize {
+        path: PathBuf,
+        #[source]
+        source: toml::ser::Error,
+    },
+
+    #[error("failed to write settings config {}: {source}", display_path(.path))]
+    SettingsWrite {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
 }
 
 fn display_path(path: &Path) -> String {

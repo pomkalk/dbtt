@@ -72,6 +72,30 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "back to connections",
     },
     Binding {
+        keys: "Tab",
+        description: "focus next column",
+    },
+    Binding {
+        keys: "Shift+Tab",
+        description: "focus previous column",
+    },
+    Binding {
+        keys: "j/k",
+        description: "move in focused list",
+    },
+    Binding {
+        keys: "Enter",
+        description: "open selected database node",
+    },
+    Binding {
+        keys: "v",
+        description: "choose visible databases",
+    },
+    Binding {
+        keys: "1/2/3",
+        description: "switch left tab",
+    },
+    Binding {
         keys: "h",
         description: "help",
     },

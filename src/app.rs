@@ -7,8 +7,10 @@ use crate::{
     bindings::{self, Action},
     connection_form::{FormAction, NewConnectionForm},
     connections::{Connection, save_connections},
-    db::test_connection,
+    database_view::{DatabaseFocus, DatabaseViewState, DatabaseVisibilityForm, LeftTab},
+    db::{list_databases, list_entities, test_connection},
     notifications::Notifications,
+    settings::{ProjectSettings, save_settings},
 };
 
 #[derive(Debug)]
@@ -19,6 +21,7 @@ pub struct App {
     pub view: View,
     pub modal: Option<Modal>,
     pub notifications: Notifications,
+    pub settings: ProjectSettings,
     pub show_help: bool,
     should_quit: bool,
 }
@@ -26,7 +29,7 @@ pub struct App {
 #[derive(Debug, Clone)]
 pub enum View {
     Connections,
-    Database { connection_name: String },
+    Database(DatabaseViewState),
 }
 
 #[derive(Debug, Clone)]
@@ -43,11 +46,16 @@ pub enum Modal {
         details: Option<usize>,
         previous: Option<Box<Modal>>,
     },
+    DatabaseVisibility(DatabaseVisibilityForm),
     NewConnection(NewConnectionForm),
 }
 
 impl App {
-    pub fn new(project_path: PathBuf, connections: Vec<Connection>) -> Self {
+    pub fn new(
+        project_path: PathBuf,
+        connections: Vec<Connection>,
+        settings: ProjectSettings,
+    ) -> Self {
         let mut connection_list_state = ListState::default();
         if !connections.is_empty() {
             connection_list_state.select(Some(0));
@@ -60,6 +68,7 @@ impl App {
             view: View::Connections,
             modal: None,
             notifications: Notifications::default(),
+            settings,
             show_help: false,
             should_quit: false,
         }
@@ -90,7 +99,7 @@ impl App {
                 self.handle_connections_action(bindings::action_for_key(key))
                     .await
             }
-            View::Database { .. } => self.handle_database_key(key),
+            View::Database(_) => self.handle_database_key(key).await,
         }
     }
 
@@ -105,19 +114,72 @@ impl App {
             Action::EditConnection => self.edit_selected_connection(),
             Action::ShowInfo => self.show_selected_connection_info(),
             Action::TestConnection => self.test_selected_connection().await,
-            Action::Connect => self.open_selected_connection(),
+            Action::Connect => self.open_selected_connection().await,
             Action::ToggleHelp => self.show_help = true,
             Action::Quit => self.should_quit = true,
             Action::None | Action::Confirm | Action::Cancel => {}
         }
     }
 
-    fn handle_database_key(&mut self, key: KeyEvent) {
+    async fn handle_database_key(&mut self, key: KeyEvent) {
+        let View::Database(mut state) = std::mem::replace(&mut self.view, View::Connections) else {
+            return;
+        };
+
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') => self.view = View::Connections,
-            KeyCode::Char('h') => self.show_help = true,
+            KeyCode::Esc | KeyCode::Char('q') => {}
+            KeyCode::Char('h') => {
+                self.show_help = true;
+                self.view = View::Database(state);
+            }
             KeyCode::Char('Q') => self.should_quit = true,
-            _ => self.notify("database view actions are not implemented yet"),
+            KeyCode::Tab => {
+                state.focus = match state.focus {
+                    DatabaseFocus::Left => DatabaseFocus::Right,
+                    DatabaseFocus::Right => DatabaseFocus::Left,
+                };
+                self.view = View::Database(state);
+            }
+            KeyCode::BackTab => {
+                state.focus = match state.focus {
+                    DatabaseFocus::Left => DatabaseFocus::Right,
+                    DatabaseFocus::Right => DatabaseFocus::Left,
+                };
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('1') => {
+                state.left_tab = LeftTab::Db;
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('2') => {
+                state.left_tab = LeftTab::Queries;
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('3') => {
+                state.left_tab = LeftTab::Export;
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('v')
+                if state.focus == DatabaseFocus::Left && state.left_tab == LeftTab::Db =>
+            {
+                self.open_database_visibility(state).await;
+            }
+            KeyCode::Char('j') | KeyCode::Down if state.focus == DatabaseFocus::Left => {
+                state.select_next();
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('k') | KeyCode::Up if state.focus == DatabaseFocus::Left => {
+                state.select_previous();
+                self.view = View::Database(state);
+            }
+            KeyCode::Enter
+                if state.focus == DatabaseFocus::Left && state.left_tab == LeftTab::Db =>
+            {
+                self.open_selected_database_node(state).await;
+            }
+            _ => {
+                self.view = View::Database(state);
+            }
         }
     }
 
@@ -135,6 +197,9 @@ impl App {
                 details,
                 previous,
             } => self.handle_notifications_history_key(selected, details, previous, key),
+            Modal::DatabaseVisibility(mut form) => {
+                self.handle_database_visibility_key(&mut form, key)
+            }
             Modal::NewConnection(mut form) => {
                 self.handle_new_connection_form_key(&mut form, key).await
             }
@@ -264,6 +329,45 @@ impl App {
                 });
             }
         }
+    }
+
+    fn handle_database_visibility_key(&mut self, form: &mut DatabaseVisibilityForm, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {}
+            KeyCode::Char('j') | KeyCode::Down => {
+                form.select_next();
+                self.modal = Some(Modal::DatabaseVisibility(form.clone()));
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                form.select_previous();
+                self.modal = Some(Modal::DatabaseVisibility(form.clone()));
+            }
+            KeyCode::Char(' ') => {
+                form.toggle_selected();
+                self.modal = Some(Modal::DatabaseVisibility(form.clone()));
+            }
+            KeyCode::Enter => self.save_database_visibility(form),
+            _ => self.modal = Some(Modal::DatabaseVisibility(form.clone())),
+        }
+    }
+
+    fn save_database_visibility(&mut self, form: &DatabaseVisibilityForm) {
+        let selected = form.selected_databases();
+        self.settings
+            .set_visible_databases(&form.connection_id, selected.clone());
+
+        if let Err(error) = save_settings(&self.project_path, &self.settings) {
+            self.notify_error(format!("failed to save database visibility: {error}"));
+            self.modal = Some(Modal::DatabaseVisibility(form.clone()));
+            return;
+        }
+
+        if let View::Database(state) = &mut self.view {
+            if state.connection.id == form.connection_id {
+                state.set_visible_databases(selected);
+            }
+        }
+        self.notify_success("database visibility saved");
     }
 
     fn save_connection_from_form(&mut self, form: &NewConnectionForm) {
@@ -426,16 +530,126 @@ impl App {
         }
     }
 
-    fn open_selected_connection(&mut self) {
-        match self.selected_connection_name() {
-            Some(connection_name) => {
-                self.view = View::Database {
-                    connection_name: connection_name.clone(),
-                };
-                self.notify(format!("connected to `{connection_name}` placeholder"));
+    async fn open_selected_connection(&mut self) {
+        let Some(connection) = self.selected_connection().cloned() else {
+            self.notify("no connection selected to connect");
+            return;
+        };
+
+        match self.initial_visible_databases(&connection).await {
+            Ok(databases) => {
+                self.view = View::Database(DatabaseViewState::new(connection.clone(), databases));
+                self.notify_success(format!("connected to `{}`", connection.name));
             }
-            None => self.notify("no connection selected to connect"),
+            Err(error) => self.notify_error(format!(
+                "failed to open connection `{}`: {error}",
+                connection.name
+            )),
         }
+    }
+
+    async fn initial_visible_databases(
+        &self,
+        connection: &Connection,
+    ) -> Result<Vec<String>, String> {
+        let all_databases = list_databases(connection).await?;
+        let configured = self.settings.visible_databases(&connection.id);
+        if !configured.is_empty() {
+            let visible = configured
+                .iter()
+                .filter(|database| all_databases.iter().any(|name| name == *database))
+                .cloned()
+                .collect::<Vec<_>>();
+            if !visible.is_empty() {
+                return Ok(visible);
+            }
+        }
+
+        if all_databases.len() == 1 {
+            return Ok(all_databases);
+        }
+
+        if let Some(database) = connection
+            .database
+            .as_ref()
+            .filter(|database| !database.is_empty())
+        {
+            return Ok(vec![database.clone()]);
+        }
+
+        Ok(all_databases.into_iter().take(1).collect())
+    }
+
+    async fn open_database_visibility(&mut self, state: DatabaseViewState) {
+        let all_databases = match list_databases(&state.connection).await {
+            Ok(databases) => databases,
+            Err(error) => {
+                self.notify_error(format!("failed to load databases: {error}"));
+                self.view = View::Database(state);
+                return;
+            }
+        };
+        let visible = state
+            .databases
+            .iter()
+            .map(|database| database.name.clone())
+            .collect::<Vec<_>>();
+
+        self.view = View::Database(state.clone());
+        self.modal = Some(Modal::DatabaseVisibility(DatabaseVisibilityForm::new(
+            state.connection.id,
+            all_databases,
+            &visible,
+        )));
+    }
+
+    async fn open_selected_database_node(&mut self, mut state: DatabaseViewState) {
+        let Some(selected_row) = state.rows().get(state.selected_row).copied() else {
+            self.view = View::Database(state);
+            return;
+        };
+
+        let database_index = match selected_row {
+            crate::database_view::DatabaseRow::Database(index)
+            | crate::database_view::DatabaseRow::TablesGroup(index)
+            | crate::database_view::DatabaseRow::ViewsGroup(index) => index,
+            crate::database_view::DatabaseRow::Table(_, _)
+            | crate::database_view::DatabaseRow::View(_, _) => {
+                self.view = View::Database(state);
+                return;
+            }
+        };
+
+        let Some(database) = state.databases.get_mut(database_index) else {
+            self.view = View::Database(state);
+            return;
+        };
+
+        if database.entities.is_none() {
+            match list_entities(&state.connection, &database.name).await {
+                Ok(entities) => database.entities = Some(entities),
+                Err(error) => {
+                    self.notify_error(format!("failed to load database entities: {error}"));
+                    self.view = View::Database(state);
+                    return;
+                }
+            }
+        }
+
+        match selected_row {
+            crate::database_view::DatabaseRow::Database(_) => {
+                database.expanded = !database.expanded;
+            }
+            crate::database_view::DatabaseRow::TablesGroup(_) => {
+                database.tables_expanded = !database.tables_expanded;
+            }
+            crate::database_view::DatabaseRow::ViewsGroup(_) => {
+                database.views_expanded = !database.views_expanded;
+            }
+            crate::database_view::DatabaseRow::Table(_, _)
+            | crate::database_view::DatabaseRow::View(_, _) => {}
+        }
+        self.view = View::Database(state);
     }
 
     async fn test_selected_connection(&mut self) {
@@ -453,11 +667,6 @@ impl App {
                 connection.name
             )),
         }
-    }
-
-    fn selected_connection_name(&self) -> Option<String> {
-        self.selected_connection()
-            .map(|connection| connection.name.clone())
     }
 
     fn selected_connection(&self) -> Option<&Connection> {
