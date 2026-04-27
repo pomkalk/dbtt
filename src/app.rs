@@ -244,6 +244,26 @@ impl App {
                 };
                 self.view = View::Database(state);
             }
+            KeyCode::Enter
+                if state.focus == DatabaseFocus::WorkspaceTabs
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                state.focus = DatabaseFocus::WorkspaceBody;
+                self.view = View::Database(state);
+            }
+            KeyCode::Enter
+                if state.focus == DatabaseFocus::WorkspaceTabs
+                    && state.workspace_tab == WorkspaceTab::TableProperties =>
+            {
+                state.focus = DatabaseFocus::WorkspaceBody;
+                self.view = View::Database(state);
+            }
+            KeyCode::Enter
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.open_selected_cell_details(state);
+            }
             KeyCode::Char('1')
                 if state.focus == DatabaseFocus::WorkspaceBody
                     && state.workspace_tab == WorkspaceTab::TableProperties =>

@@ -109,7 +109,7 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "count table rows",
     },
     Binding {
-        keys: "i",
+        keys: "i/Enter",
         description: "inspect selected cell",
     },
     Binding {
