@@ -19,6 +19,16 @@ pub struct ConnectionSettings {
         skip_serializing_if = "DatabaseNavigationSettings::is_default"
     )]
     pub navigation: DatabaseNavigationSettings,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tables: BTreeMap<String, TableSettings>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct TableSettings {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub column_order: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_columns: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -77,10 +87,46 @@ impl ProjectSettings {
             .or_default()
             .navigation = navigation;
     }
+
+    pub fn table_settings(
+        &self,
+        connection_id: &str,
+        database: &str,
+        table: &str,
+    ) -> TableSettings {
+        self.connections
+            .get(connection_id)
+            .and_then(|settings| settings.tables.get(&table_settings_key(database, table)))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn set_table_settings(
+        &mut self,
+        connection_id: &str,
+        database: &str,
+        table: &str,
+        settings: TableSettings,
+    ) {
+        let connection = self
+            .connections
+            .entry(connection_id.to_string())
+            .or_default();
+        let key = table_settings_key(database, table);
+        if settings == TableSettings::default() {
+            connection.tables.remove(&key);
+        } else {
+            connection.tables.insert(key, settings);
+        }
+    }
 }
 
 fn is_zero(value: &usize) -> bool {
     *value == 0
+}
+
+fn table_settings_key(database: &str, table: &str) -> String {
+    format!("{database}.{table}")
 }
 
 pub fn load_settings(project_path: &Path) -> Result<ProjectSettings, AppError> {

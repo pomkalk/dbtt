@@ -108,6 +108,10 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "inspect selected cell",
     },
     Binding {
+        keys: "v/V",
+        description: "configure/reset table columns",
+    },
+    Binding {
         keys: "l/Enter",
         description: "open or select database node",
     },

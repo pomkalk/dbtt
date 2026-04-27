@@ -16,7 +16,7 @@ use crate::{
     connections::Connection,
     database_view::{
         DatabaseFocus, DatabaseRow, DatabaseViewState, DatabaseVisibilityForm, LeftTab,
-        TablePropertiesTab, WorkspaceTab,
+        TableColumnsForm, TablePropertiesTab, WorkspaceTab,
     },
     db::DatabaseEntityKind,
     file_picker::FilePickerState,
@@ -337,6 +337,28 @@ fn render_table_data(
             table_area,
         );
     } else {
+        let ordered_columns = ordered_visible_column_indices(state, &data.columns);
+        if ordered_columns.is_empty() {
+            frame.render_widget(
+                Paragraph::new("No columns selected. Press v to choose visible columns.")
+                    .alignment(Alignment::Center)
+                    .wrap(Wrap { trim: true }),
+                table_area,
+            );
+            frame.render_widget(
+                Paragraph::new(format!("offset: {} | limit: {}", data.offset, data.limit))
+                    .alignment(Alignment::Right),
+                footer_area,
+            );
+            return;
+        }
+        if !ordered_columns
+            .iter()
+            .any(|column_index| *column_index == state.selected_data_column)
+        {
+            state.selected_data_column = ordered_columns[0];
+            state.data_column_offset = 0;
+        }
         let visible_row_count = table_area.height.saturating_sub(1).max(1) as usize;
         state.data_visible_row_count = visible_row_count;
         sync_data_row_offset(state, visible_row_count, data.rows.len());
@@ -344,10 +366,20 @@ fn render_table_data(
         let row_end = (row_start + visible_row_count).min(data.rows.len());
         let visible_rows = &data.rows[row_start..row_end];
         let available_column_width = table_area.width.saturating_sub(6).max(1);
-        sync_data_column_offset(state, &data, visible_rows, available_column_width);
-        let column_start = state.data_column_offset;
-        let mut visible_columns =
-            visible_data_columns(&data, column_start, visible_rows, available_column_width);
+        sync_data_column_offset(
+            state,
+            &data,
+            &ordered_columns,
+            visible_rows,
+            available_column_width,
+        );
+        let mut visible_columns = visible_data_columns(
+            &data,
+            &ordered_columns,
+            state.data_column_offset,
+            visible_rows,
+            available_column_width,
+        );
         while visible_columns.len() > 1
             && visible_columns
                 .iter()
@@ -754,14 +786,27 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
             "j/k: select | c/Enter: connect | n: new | e: edit | i: info | I: notifications | t: test | d: delete | h: help | q/Q: quit"
         }
         View::Database(_) => {
-            "i: inspect cell | n/p: data pages | Ctrl+d/u: half page | g/G: top/bottom | M: limit | c: count | Ctrl+O: table list | q: connections"
+            "i: inspect cell | v/V: columns/reset | n/p: data pages | Ctrl+d/u: half page | M: limit | c: count | Ctrl+O: table list | q: connections"
         }
     };
 
-    let footer = Paragraph::new(Line::from(Span::styled(
+    let mut spans = Vec::new();
+    if matches!(
+        &app.view,
+        View::Database(state) if state.table_columns_changed
+    ) {
+        spans.push(Span::styled(
+            "columns changed | ",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+    spans.push(Span::styled(
         format!("{bindings} | press h for help"),
         Style::default().fg(Color::Yellow),
-    )));
+    ));
+    let footer = Paragraph::new(Line::from(spans));
     frame.render_widget(footer, area);
 }
 
@@ -797,6 +842,7 @@ fn render_modal(frame: &mut Frame, app: &App, modal: &Modal) {
             render_notifications_history_modal(frame, app, *selected, *details);
         }
         Modal::DatabaseVisibility(form) => render_database_visibility_modal(frame, form),
+        Modal::TableColumns(form) => render_table_columns_modal(frame, form),
         Modal::TableLimitInput { value, cursor } => render_table_limit_modal(frame, value, *cursor),
         Modal::CellDetails {
             field_name,
@@ -871,6 +917,48 @@ fn render_cell_details_modal(
         Paragraph::new("h/j/k/l or arrows: scroll | J: pretty JSON | Esc/q/Enter: close"),
         help_area,
     );
+}
+
+fn render_table_columns_modal(frame: &mut Frame, form: &TableColumnsForm) {
+    let area = centered_rect(48, 62, frame.area());
+    frame.render_widget(Clear, area);
+
+    let mut lines = if form.columns.is_empty() {
+        vec![Line::from("No columns found.")]
+    } else {
+        form.columns
+            .iter()
+            .enumerate()
+            .map(|(index, column)| {
+                let focused = index == form.selected;
+                let style = if focused {
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default()
+                };
+                Line::from(vec![
+                    Span::styled(
+                        if focused { "> " } else { "  " },
+                        Style::default().fg(Color::Cyan),
+                    ),
+                    Span::styled(if column.visible { "[x] " } else { "[ ] " }, style),
+                    Span::styled(column.name.clone(), style),
+                ])
+            })
+            .collect::<Vec<_>>()
+    };
+    lines.push(Line::from(""));
+    lines.push(Line::from(
+        "j/k: move | J/K: reorder | Space: toggle | Enter: save | Esc/q: cancel",
+    ));
+
+    let paragraph = Paragraph::new(lines)
+        .block(Block::bordered().title(" Table columns "))
+        .wrap(Wrap { trim: true });
+    frame.render_widget(paragraph, area);
 }
 
 fn render_table_limit_modal(frame: &mut Frame, value: &str, cursor: usize) {
@@ -1737,14 +1825,15 @@ fn truncate(value: &str, max_len: usize) -> String {
 
 fn visible_data_columns(
     data: &crate::db::TableData,
-    start_column: usize,
+    ordered_columns: &[usize],
+    start_position: usize,
     visible_rows: &[Vec<String>],
     available_width: u16,
 ) -> Vec<(usize, u16)> {
     let mut columns = Vec::new();
     let mut used_width = 0u16;
 
-    for column_index in start_column..data.columns.len() {
+    for column_index in ordered_columns.iter().skip(start_position).copied() {
         let width = data_column_width(data, visible_rows, column_index);
         if !columns.is_empty() && used_width.saturating_add(width) > available_width {
             break;
@@ -1757,11 +1846,38 @@ fn visible_data_columns(
         }
     }
 
-    if columns.is_empty() && start_column < data.columns.len() {
-        columns.push((start_column, available_width.clamp(1, 60)));
+    if columns.is_empty() {
+        if let Some(column_index) = ordered_columns.get(start_position).copied() {
+            columns.push((column_index, available_width.clamp(1, 60)));
+        }
     }
 
     columns
+}
+
+fn ordered_visible_column_indices(state: &DatabaseViewState, columns: &[String]) -> Vec<usize> {
+    let ordered = if state.column_order.is_empty() {
+        columns.to_vec()
+    } else {
+        let mut ordered = state
+            .column_order
+            .iter()
+            .filter(|column| columns.iter().any(|known| known == *column))
+            .cloned()
+            .collect::<Vec<_>>();
+        for column in columns {
+            if !ordered.iter().any(|known| known == column) {
+                ordered.push(column.clone());
+            }
+        }
+        ordered
+    };
+
+    ordered
+        .into_iter()
+        .filter(|column| !state.hidden_columns.iter().any(|hidden| hidden == column))
+        .filter_map(|column| columns.iter().position(|known| known == &column))
+        .collect()
 }
 
 fn table_display_value(value: &str) -> String {
@@ -1811,22 +1927,28 @@ fn sync_data_row_offset(state: &mut DatabaseViewState, visible_row_count: usize,
 fn sync_data_column_offset(
     state: &mut DatabaseViewState,
     data: &crate::db::TableData,
+    ordered_columns: &[usize],
     visible_rows: &[Vec<String>],
     available_width: u16,
 ) {
-    if data.columns.is_empty() {
+    if ordered_columns.is_empty() {
         state.data_column_offset = 0;
         return;
     }
 
     state.selected_data_column = state.selected_data_column.min(data.columns.len() - 1);
-    if state.selected_data_column < state.data_column_offset {
-        state.data_column_offset = state.selected_data_column;
+    let selected_position = ordered_columns
+        .iter()
+        .position(|column_index| *column_index == state.selected_data_column)
+        .unwrap_or(0);
+    if selected_position < state.data_column_offset {
+        state.data_column_offset = selected_position;
     }
 
-    while state.data_column_offset < state.selected_data_column {
+    while state.data_column_offset < selected_position {
         let visible_columns = visible_data_columns(
             data,
+            ordered_columns,
             state.data_column_offset,
             visible_rows,
             available_width,
@@ -1840,7 +1962,7 @@ fn sync_data_column_offset(
         state.data_column_offset += 1;
     }
 
-    state.data_column_offset = state.data_column_offset.min(data.columns.len() - 1);
+    state.data_column_offset = state.data_column_offset.min(ordered_columns.len() - 1);
 }
 
 fn notification_kind_label(kind: NotificationKind) -> &'static str {

@@ -9,13 +9,13 @@ use crate::{
     connections::{Connection, save_connections},
     database_view::{
         DatabaseFocus, DatabaseRow, DatabaseViewState, DatabaseVisibilityForm, LeftTab,
-        SelectedEntity, TablePropertiesTab, WorkspaceTab,
+        SelectedEntity, TableColumnsForm, TablePropertiesTab, WorkspaceTab,
     },
     db::{
         list_databases, list_entities, table_count, table_data, table_properties, test_connection,
     },
     notifications::Notifications,
-    settings::{ProjectSettings, save_settings},
+    settings::{ProjectSettings, TableSettings, save_settings},
 };
 
 #[derive(Debug)]
@@ -52,6 +52,7 @@ pub enum Modal {
         previous: Option<Box<Modal>>,
     },
     DatabaseVisibility(DatabaseVisibilityForm),
+    TableColumns(TableColumnsForm),
     TableLimitInput {
         value: String,
         cursor: usize,
@@ -211,16 +212,17 @@ impl App {
                 if state.focus == DatabaseFocus::WorkspaceBody
                     && state.workspace_tab == WorkspaceTab::Data =>
             {
-                state.selected_data_column = state.selected_data_column.saturating_sub(1);
+                if let Some(column) = adjacent_visible_column_index(&state, false) {
+                    state.selected_data_column = column;
+                }
                 self.view = View::Database(state);
             }
             KeyCode::Char('l') | KeyCode::Right
                 if state.focus == DatabaseFocus::WorkspaceBody
                     && state.workspace_tab == WorkspaceTab::Data =>
             {
-                if let Some(data) = &state.selected_table_data {
-                    state.selected_data_column =
-                        (state.selected_data_column + 1).min(data.columns.len().saturating_sub(1));
+                if let Some(column) = adjacent_visible_column_index(&state, true) {
+                    state.selected_data_column = column;
                 }
                 self.view = View::Database(state);
             }
@@ -311,6 +313,18 @@ impl App {
                     && state.workspace_tab == WorkspaceTab::Data =>
             {
                 self.open_selected_cell_details(state);
+            }
+            KeyCode::Char('v')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.open_table_columns_modal(state);
+            }
+            KeyCode::Char('V')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.reset_table_columns(state);
             }
             KeyCode::Char('1')
                 if matches!(
@@ -443,6 +457,7 @@ impl App {
             Modal::DatabaseVisibility(mut form) => {
                 self.handle_database_visibility_key(&mut form, key)
             }
+            Modal::TableColumns(mut form) => self.handle_table_columns_key(&mut form, key),
             Modal::TableLimitInput { value, cursor } => {
                 self.handle_table_limit_input_key(value, cursor, key).await
             }
@@ -604,6 +619,34 @@ impl App {
             }
             KeyCode::Enter => self.save_database_visibility(form),
             _ => self.modal = Some(Modal::DatabaseVisibility(form.clone())),
+        }
+    }
+
+    fn handle_table_columns_key(&mut self, form: &mut TableColumnsForm, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {}
+            KeyCode::Char('j') | KeyCode::Down => {
+                form.select_next();
+                self.modal = Some(Modal::TableColumns(form.clone()));
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                form.select_previous();
+                self.modal = Some(Modal::TableColumns(form.clone()));
+            }
+            KeyCode::Char('J') => {
+                form.move_selected_down();
+                self.modal = Some(Modal::TableColumns(form.clone()));
+            }
+            KeyCode::Char('K') => {
+                form.move_selected_up();
+                self.modal = Some(Modal::TableColumns(form.clone()));
+            }
+            KeyCode::Char(' ') => {
+                form.toggle_selected();
+                self.modal = Some(Modal::TableColumns(form.clone()));
+            }
+            KeyCode::Enter => self.save_table_columns(form),
+            _ => self.modal = Some(Modal::TableColumns(form.clone())),
         }
     }
 
@@ -774,6 +817,42 @@ impl App {
             }
         }
         self.notify_success("database visibility saved");
+    }
+
+    fn save_table_columns(&mut self, form: &TableColumnsForm) {
+        let View::Database(mut state) = std::mem::replace(&mut self.view, View::Connections) else {
+            return;
+        };
+        let Some(entity) = state.selected_entity.clone() else {
+            self.notify_error("no table selected");
+            self.view = View::Database(state);
+            return;
+        };
+
+        state.column_order = form.column_order();
+        state.hidden_columns = form.hidden_columns();
+        state.table_columns_changed = table_columns_changed(&state);
+        state.selected_data_column = first_visible_column_index(&state).unwrap_or(0);
+        state.data_column_offset = 0;
+
+        let settings = if state.table_columns_changed {
+            TableSettings {
+                column_order: state.column_order.clone(),
+                hidden_columns: state.hidden_columns.clone(),
+            }
+        } else {
+            TableSettings::default()
+        };
+        self.settings.set_table_settings(
+            &state.connection.id,
+            &entity.database,
+            &entity.name,
+            settings,
+        );
+        if let Err(error) = save_settings(&self.project_path, &self.settings) {
+            self.notify_error(format!("failed to save table columns: {error}"));
+        }
+        self.view = View::Database(state);
     }
 
     fn save_connection_from_form(&mut self, form: &NewConnectionForm) {
@@ -1039,6 +1118,27 @@ impl App {
         }
     }
 
+    fn apply_saved_table_columns(&self, state: &mut DatabaseViewState) {
+        let Some(entity) = &state.selected_entity else {
+            return;
+        };
+        let Some(data) = &state.selected_table_data else {
+            return;
+        };
+        let settings =
+            self.settings
+                .table_settings(&state.connection.id, &entity.database, &entity.name);
+        state.column_order = normalize_column_order(settings.column_order, &data.columns);
+        state.hidden_columns = settings
+            .hidden_columns
+            .into_iter()
+            .filter(|column| data.columns.iter().any(|known| known == column))
+            .collect();
+        state.table_columns_changed = table_columns_changed(state);
+        state.selected_data_column = first_visible_column_index(state).unwrap_or(0);
+        state.data_column_offset = 0;
+    }
+
     fn move_data_cursor_half_page(&self, state: &mut DatabaseViewState, down: bool) {
         let step = (state.data_visible_row_count / 2).max(1);
         if down {
@@ -1174,6 +1274,41 @@ impl App {
         });
     }
 
+    fn open_table_columns_modal(&mut self, state: DatabaseViewState) {
+        let Some(data) = &state.selected_table_data else {
+            self.notify_error("no table data loaded");
+            self.view = View::Database(state);
+            return;
+        };
+        let columns = ordered_column_names(&state, &data.columns);
+        let form = TableColumnsForm::new(columns, &state.hidden_columns);
+        self.view = View::Database(state);
+        self.modal = Some(Modal::TableColumns(form));
+    }
+
+    fn reset_table_columns(&mut self, mut state: DatabaseViewState) {
+        let Some(entity) = state.selected_entity.clone() else {
+            self.notify_error("no table selected");
+            self.view = View::Database(state);
+            return;
+        };
+        state.column_order.clear();
+        state.hidden_columns.clear();
+        state.table_columns_changed = false;
+        state.selected_data_column = first_visible_column_index(&state).unwrap_or(0);
+        state.data_column_offset = 0;
+        self.settings.set_table_settings(
+            &state.connection.id,
+            &entity.database,
+            &entity.name,
+            TableSettings::default(),
+        );
+        if let Err(error) = save_settings(&self.project_path, &self.settings) {
+            self.notify_error(format!("failed to reset table columns: {error}"));
+        }
+        self.view = View::Database(state);
+    }
+
     async fn open_selected_database_node(&mut self, mut state: DatabaseViewState, toggle: bool) {
         let Some(selected_row) = state.rows().get(state.selected_row).copied() else {
             self.view = View::Database(state);
@@ -1239,6 +1374,7 @@ impl App {
                         }
                     }
                     state.selected_entity = Some(entity);
+                    self.apply_saved_table_columns(&mut state);
                     state.workspace_tab = WorkspaceTab::Data;
                     state.table_properties_tab = TablePropertiesTab::Structure;
                     state.focus = DatabaseFocus::WorkspaceBody;
@@ -1372,4 +1508,60 @@ fn display_cell_value(value: &str) -> String {
     } else {
         value.to_string()
     }
+}
+
+fn normalize_column_order(order: Vec<String>, columns: &[String]) -> Vec<String> {
+    let mut normalized = order
+        .into_iter()
+        .filter(|column| columns.iter().any(|known| known == column))
+        .collect::<Vec<_>>();
+    for column in columns {
+        if !normalized.iter().any(|known| known == column) {
+            normalized.push(column.clone());
+        }
+    }
+    normalized
+}
+
+fn ordered_column_names(state: &DatabaseViewState, columns: &[String]) -> Vec<String> {
+    if state.column_order.is_empty() {
+        columns.to_vec()
+    } else {
+        normalize_column_order(state.column_order.clone(), columns)
+    }
+}
+
+fn table_columns_changed(state: &DatabaseViewState) -> bool {
+    let Some(data) = &state.selected_table_data else {
+        return false;
+    };
+    !state.hidden_columns.is_empty()
+        || (!state.column_order.is_empty() && state.column_order != data.columns)
+}
+
+fn first_visible_column_index(state: &DatabaseViewState) -> Option<usize> {
+    let data = state.selected_table_data.as_ref()?;
+    ordered_column_names(state, &data.columns)
+        .into_iter()
+        .filter(|column| !state.hidden_columns.iter().any(|hidden| hidden == column))
+        .find_map(|column| data.columns.iter().position(|known| known == &column))
+}
+
+fn adjacent_visible_column_index(state: &DatabaseViewState, next: bool) -> Option<usize> {
+    let data = state.selected_table_data.as_ref()?;
+    let visible = ordered_column_names(state, &data.columns)
+        .into_iter()
+        .filter(|column| !state.hidden_columns.iter().any(|hidden| hidden == column))
+        .filter_map(|column| data.columns.iter().position(|known| known == &column))
+        .collect::<Vec<_>>();
+    let position = visible
+        .iter()
+        .position(|column| *column == state.selected_data_column)
+        .unwrap_or(0);
+    if next {
+        visible.get((position + 1).min(visible.len().saturating_sub(1)))
+    } else {
+        visible.get(position.saturating_sub(1))
+    }
+    .copied()
 }

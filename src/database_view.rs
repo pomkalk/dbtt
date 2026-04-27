@@ -22,6 +22,9 @@ pub struct DatabaseViewState {
     pub data_column_offset: usize,
     pub data_visible_row_count: usize,
     pub table_count: Option<usize>,
+    pub column_order: Vec<String>,
+    pub hidden_columns: Vec<String>,
+    pub table_columns_changed: bool,
     pub databases: Vec<DatabaseNode>,
     pub selected_row: usize,
 }
@@ -82,6 +85,18 @@ pub struct DatabaseVisibilityChoice {
     pub checked: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct TableColumnsForm {
+    pub columns: Vec<TableColumnChoice>,
+    pub selected: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct TableColumnChoice {
+    pub name: String,
+    pub visible: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DatabaseRow {
     Database(usize),
@@ -110,6 +125,9 @@ impl DatabaseViewState {
             data_column_offset: 0,
             data_visible_row_count: 1,
             table_count: None,
+            column_order: Vec::new(),
+            hidden_columns: Vec::new(),
+            table_columns_changed: false,
             databases: databases
                 .into_iter()
                 .map(|name| DatabaseNode {
@@ -499,6 +517,73 @@ impl DatabaseViewState {
                 _ => false,
             })
             .unwrap_or(self.selected_row);
+    }
+}
+
+impl TableColumnsForm {
+    pub fn new(columns: Vec<String>, hidden_columns: &[String]) -> Self {
+        Self {
+            columns: columns
+                .into_iter()
+                .map(|name| {
+                    let visible = !hidden_columns.iter().any(|hidden| hidden == &name);
+                    TableColumnChoice { name, visible }
+                })
+                .collect(),
+            selected: 0,
+        }
+    }
+
+    pub fn select_next(&mut self) {
+        if !self.columns.is_empty() {
+            self.selected = (self.selected + 1) % self.columns.len();
+        }
+    }
+
+    pub fn select_previous(&mut self) {
+        if self.columns.is_empty() {
+            return;
+        }
+        self.selected = if self.selected == 0 {
+            self.columns.len() - 1
+        } else {
+            self.selected - 1
+        };
+    }
+
+    pub fn toggle_selected(&mut self) {
+        if let Some(column) = self.columns.get_mut(self.selected) {
+            column.visible = !column.visible;
+        }
+    }
+
+    pub fn move_selected_down(&mut self) {
+        if self.selected + 1 < self.columns.len() {
+            self.columns.swap(self.selected, self.selected + 1);
+            self.selected += 1;
+        }
+    }
+
+    pub fn move_selected_up(&mut self) {
+        if self.selected > 0 {
+            self.columns.swap(self.selected, self.selected - 1);
+            self.selected -= 1;
+        }
+    }
+
+    pub fn column_order(&self) -> Vec<String> {
+        self.columns
+            .iter()
+            .map(|column| column.name.clone())
+            .collect()
+    }
+
+    pub fn hidden_columns(&self) -> Vec<String> {
+        self.columns
+            .iter()
+            .filter(|column| !column.visible)
+            .map(|column| column.name.clone())
+            .collect()
     }
 }
 
