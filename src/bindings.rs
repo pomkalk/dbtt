@@ -104,6 +104,10 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "count table rows",
     },
     Binding {
+        keys: "i",
+        description: "inspect selected cell",
+    },
+    Binding {
         keys: "l/Enter",
         description: "open or select database node",
     },

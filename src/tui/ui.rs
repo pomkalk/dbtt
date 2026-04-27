@@ -754,7 +754,7 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
             "j/k: select | c/Enter: connect | n: new | e: edit | i: info | I: notifications | t: test | d: delete | h: help | q/Q: quit"
         }
         View::Database(_) => {
-            "n/p: data pages | Ctrl+d/u: half page | g/G: top/bottom | M: limit | c: count | Ctrl+O: table list | h/l: collapse/open | q: connections"
+            "i: inspect cell | n/p: data pages | Ctrl+d/u: half page | g/G: top/bottom | M: limit | c: count | Ctrl+O: table list | q: connections"
         }
     };
 
@@ -798,8 +798,79 @@ fn render_modal(frame: &mut Frame, app: &App, modal: &Modal) {
         }
         Modal::DatabaseVisibility(form) => render_database_visibility_modal(frame, form),
         Modal::TableLimitInput { value, cursor } => render_table_limit_modal(frame, value, *cursor),
+        Modal::CellDetails {
+            field_name,
+            data_type,
+            value,
+            scroll_x,
+            scroll_y,
+            json_mode,
+        } => render_cell_details_modal(
+            frame, field_name, data_type, value, *scroll_x, *scroll_y, *json_mode,
+        ),
         Modal::NewConnection(form) => render_new_connection_modal(frame, form),
     }
+}
+
+fn render_cell_details_modal(
+    frame: &mut Frame,
+    field_name: &str,
+    data_type: &str,
+    value: &str,
+    scroll_x: usize,
+    scroll_y: usize,
+    json_mode: bool,
+) {
+    let area = cell_details_area(frame.area(), field_name, data_type, value);
+    frame.render_widget(Clear, area);
+    let block = Block::bordered().title(" Cell details ");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let [meta_area, value_area, help_area] = Layout::vertical([
+        Constraint::Length(3),
+        Constraint::Min(3),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+    let meta = vec![
+        Line::from(vec![
+            Span::styled("Field: ", Style::default().add_modifier(Modifier::BOLD)),
+            Span::raw(field_name.to_string()),
+        ]),
+        Line::from(vec![
+            Span::styled("Type:  ", Style::default().add_modifier(Modifier::BOLD)),
+            Span::raw(data_type.to_string()),
+        ]),
+        Line::from(if json_mode {
+            Span::styled("Mode:  pretty JSON", Style::default().fg(Color::Cyan))
+        } else {
+            Span::raw("Mode:  raw")
+        }),
+    ];
+    frame.render_widget(Paragraph::new(meta), meta_area);
+
+    let value_lines = if json_mode {
+        json_highlighted_lines(value)
+    } else {
+        value
+            .lines()
+            .map(|line| Line::from(line.to_string()))
+            .collect()
+    };
+    let paragraph = Paragraph::new(value_lines)
+        .block(Block::bordered().title(" Value "))
+        .wrap(Wrap { trim: false })
+        .scroll((
+            scroll_y.min(u16::MAX as usize) as u16,
+            scroll_x.min(u16::MAX as usize) as u16,
+        ));
+    frame.render_widget(paragraph, value_area);
+
+    frame.render_widget(
+        Paragraph::new("h/j/k/l or arrows: scroll | J: pretty JSON | Esc/q/Enter: close"),
+        help_area,
+    );
 }
 
 fn render_table_limit_modal(frame: &mut Frame, value: &str, cursor: usize) {
@@ -1904,4 +1975,121 @@ fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
         .split(vertical[1]);
 
     horizontal[1]
+}
+
+fn cell_details_area(area: Rect, field_name: &str, data_type: &str, value: &str) -> Rect {
+    let max_width = ((area.width as f32) * 0.9) as u16;
+    let max_height = ((area.height as f32) * 0.82) as u16;
+    let content_width = value
+        .lines()
+        .map(|line| line.chars().count())
+        .chain([
+            field_name.chars().count() + 8,
+            data_type.chars().count() + 8,
+        ])
+        .max()
+        .unwrap_or(56) as u16;
+    let content_height = value.lines().count().saturating_add(8) as u16;
+    let width = content_width
+        .saturating_add(6)
+        .max(56)
+        .min(max_width)
+        .min(area.width);
+    let height = content_height.max(14).min(max_height).min(area.height);
+
+    fixed_centered_rect(width, height, area)
+}
+
+fn fixed_centered_rect(width: u16, height: u16, area: Rect) -> Rect {
+    let width = width.min(area.width);
+    let height = height.min(area.height);
+    Rect {
+        x: area.x + area.width.saturating_sub(width) / 2,
+        y: area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    }
+}
+
+fn json_highlighted_lines(value: &str) -> Vec<Line<'static>> {
+    value
+        .lines()
+        .map(|line| Line::from(json_highlighted_spans(line)))
+        .collect()
+}
+
+fn json_highlighted_spans(line: &str) -> Vec<Span<'static>> {
+    let chars = line.chars().collect::<Vec<_>>();
+    let mut spans = Vec::new();
+    let mut index = 0;
+
+    while index < chars.len() {
+        let char = chars[index];
+        if char == '"' {
+            let start = index;
+            index += 1;
+            let mut escaped = false;
+            while index < chars.len() {
+                let current = chars[index];
+                index += 1;
+                if escaped {
+                    escaped = false;
+                } else if current == '\\' {
+                    escaped = true;
+                } else if current == '"' {
+                    break;
+                }
+            }
+            let token = chars[start..index].iter().collect::<String>();
+            let next_non_space = chars[index..]
+                .iter()
+                .find(|candidate| !candidate.is_whitespace())
+                .copied();
+            let color = if next_non_space == Some(':') {
+                Color::Cyan
+            } else {
+                Color::Green
+            };
+            spans.push(Span::styled(token, Style::default().fg(color)));
+        } else if char.is_ascii_digit() || char == '-' {
+            let start = index;
+            index += 1;
+            while index < chars.len()
+                && (chars[index].is_ascii_digit()
+                    || matches!(chars[index], '.' | 'e' | 'E' | '+' | '-'))
+            {
+                index += 1;
+            }
+            spans.push(Span::styled(
+                chars[start..index].iter().collect::<String>(),
+                Style::default().fg(Color::Yellow),
+            ));
+        } else if starts_with_chars(&chars, index, "true") {
+            spans.push(Span::styled("true", Style::default().fg(Color::Magenta)));
+            index += 4;
+        } else if starts_with_chars(&chars, index, "false") {
+            spans.push(Span::styled("false", Style::default().fg(Color::Magenta)));
+            index += 5;
+        } else if starts_with_chars(&chars, index, "null") {
+            spans.push(Span::styled("null", Style::default().fg(Color::DarkGray)));
+            index += 4;
+        } else if matches!(char, '{' | '}' | '[' | ']' | ':' | ',') {
+            spans.push(Span::styled(
+                char.to_string(),
+                Style::default().fg(Color::DarkGray),
+            ));
+            index += 1;
+        } else {
+            spans.push(Span::raw(char.to_string()));
+            index += 1;
+        }
+    }
+
+    spans
+}
+
+fn starts_with_chars(chars: &[char], index: usize, needle: &str) -> bool {
+    chars
+        .get(index..index.saturating_add(needle.chars().count()))
+        .is_some_and(|slice| slice.iter().copied().eq(needle.chars()))
 }

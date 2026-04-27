@@ -56,6 +56,14 @@ pub enum Modal {
         value: String,
         cursor: usize,
     },
+    CellDetails {
+        field_name: String,
+        data_type: String,
+        value: String,
+        scroll_x: usize,
+        scroll_y: usize,
+        json_mode: bool,
+    },
     NewConnection(NewConnectionForm),
 }
 
@@ -298,6 +306,12 @@ impl App {
             {
                 self.count_selected_table(state).await;
             }
+            KeyCode::Char('i')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.open_selected_cell_details(state);
+            }
             KeyCode::Char('1')
                 if matches!(
                     state.focus,
@@ -432,6 +446,16 @@ impl App {
             Modal::TableLimitInput { value, cursor } => {
                 self.handle_table_limit_input_key(value, cursor, key).await
             }
+            Modal::CellDetails {
+                field_name,
+                data_type,
+                value,
+                scroll_x,
+                scroll_y,
+                json_mode,
+            } => self.handle_cell_details_key(
+                field_name, data_type, value, scroll_x, scroll_y, json_mode, key,
+            ),
             Modal::NewConnection(mut form) => {
                 self.handle_new_connection_form_key(&mut form, key).await
             }
@@ -638,6 +662,98 @@ impl App {
                 self.modal = Some(Modal::TableLimitInput { value, cursor });
             }
             _ => self.modal = Some(Modal::TableLimitInput { value, cursor }),
+        }
+    }
+
+    fn handle_cell_details_key(
+        &mut self,
+        field_name: String,
+        data_type: String,
+        mut value: String,
+        mut scroll_x: usize,
+        mut scroll_y: usize,
+        mut json_mode: bool,
+        key: KeyEvent,
+    ) {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => {}
+            KeyCode::Char('j') | KeyCode::Down => {
+                scroll_y = scroll_y.saturating_add(1);
+                self.modal = Some(Modal::CellDetails {
+                    field_name,
+                    data_type,
+                    value,
+                    scroll_x,
+                    scroll_y,
+                    json_mode,
+                });
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                scroll_y = scroll_y.saturating_sub(1);
+                self.modal = Some(Modal::CellDetails {
+                    field_name,
+                    data_type,
+                    value,
+                    scroll_x,
+                    scroll_y,
+                    json_mode,
+                });
+            }
+            KeyCode::Char('l') | KeyCode::Right => {
+                scroll_x = scroll_x.saturating_add(2);
+                self.modal = Some(Modal::CellDetails {
+                    field_name,
+                    data_type,
+                    value,
+                    scroll_x,
+                    scroll_y,
+                    json_mode,
+                });
+            }
+            KeyCode::Char('h') | KeyCode::Left => {
+                scroll_x = scroll_x.saturating_sub(2);
+                self.modal = Some(Modal::CellDetails {
+                    field_name,
+                    data_type,
+                    value,
+                    scroll_x,
+                    scroll_y,
+                    json_mode,
+                });
+            }
+            KeyCode::Char('J') => {
+                match serde_json::from_str::<serde_json::Value>(&value)
+                    .and_then(|json| serde_json::to_string_pretty(&json))
+                {
+                    Ok(pretty) => {
+                        value = pretty;
+                        scroll_x = 0;
+                        scroll_y = 0;
+                        json_mode = true;
+                    }
+                    Err(error) => {
+                        self.notify_error(format!("failed to parse cell value as JSON: {error}"));
+                    }
+                }
+                self.modal = Some(Modal::CellDetails {
+                    field_name,
+                    data_type,
+                    value,
+                    scroll_x,
+                    scroll_y,
+                    json_mode,
+                });
+            }
+            _ => {
+                self.modal = Some(Modal::CellDetails {
+                    field_name,
+                    data_type,
+                    value,
+                    scroll_x,
+                    scroll_y,
+                    json_mode,
+                });
+            }
         }
     }
 
@@ -1014,6 +1130,50 @@ impl App {
         self.view = View::Database(state);
     }
 
+    fn open_selected_cell_details(&mut self, state: DatabaseViewState) {
+        let Some(data) = &state.selected_table_data else {
+            self.notify_error("no table data loaded");
+            self.view = View::Database(state);
+            return;
+        };
+        let Some(field_name) = data.columns.get(state.selected_data_column).cloned() else {
+            self.notify_error("no cell selected");
+            self.view = View::Database(state);
+            return;
+        };
+        let Some(value) = data
+            .rows
+            .get(state.selected_data_row)
+            .and_then(|row| row.get(state.selected_data_column))
+            .cloned()
+        else {
+            self.notify_error("selected cell is outside loaded data");
+            self.view = View::Database(state);
+            return;
+        };
+        let data_type = state
+            .selected_table_properties
+            .as_ref()
+            .and_then(|properties| {
+                properties
+                    .columns
+                    .iter()
+                    .find(|column| column.name == field_name)
+                    .map(|column| column.data_type.clone())
+            })
+            .unwrap_or_else(|| "unknown".to_string());
+
+        self.view = View::Database(state);
+        self.modal = Some(Modal::CellDetails {
+            field_name,
+            data_type,
+            value: display_cell_value(&value),
+            scroll_x: 0,
+            scroll_y: 0,
+            json_mode: false,
+        });
+    }
+
     async fn open_selected_database_node(&mut self, mut state: DatabaseViewState, toggle: bool) {
         let Some(selected_row) = state.rows().get(state.selected_row).copied() else {
             self.view = View::Database(state);
@@ -1203,5 +1363,13 @@ fn clamp_page_offset(offset: usize, limit: usize, count: usize) -> usize {
         let limit = limit.max(1);
         let last_page_offset = ((count - 1) / limit) * limit;
         offset.min(last_page_offset)
+    }
+}
+
+fn display_cell_value(value: &str) -> String {
+    if value.is_empty() {
+        "[EMPTY]".to_string()
+    } else {
+        value.to_string()
     }
 }
