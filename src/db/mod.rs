@@ -33,6 +33,12 @@ pub trait DatabaseDriver {
         limit: usize,
         offset: usize,
     ) -> MetadataFuture<'a, TableData>;
+    fn table_count<'a>(
+        &'a self,
+        connection: &'a Connection,
+        database: &'a str,
+        entity: &'a DatabaseEntity,
+    ) -> MetadataFuture<'a, usize>;
 }
 
 pub(super) type MetadataFuture<'a, T> =
@@ -160,6 +166,18 @@ pub async fn table_data(
     let driver = driver_for_connection(connection)?;
     driver
         .table_data(connection, database, entity, columns, limit, offset)
+        .await
+        .map_err(short_error)
+}
+
+pub async fn table_count(
+    connection: &Connection,
+    database: &str,
+    entity: &DatabaseEntity,
+) -> Result<usize, String> {
+    let driver = driver_for_connection(connection)?;
+    driver
+        .table_count(connection, database, entity)
         .await
         .map_err(short_error)
 }

@@ -84,6 +84,26 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "move in focused list",
     },
     Binding {
+        keys: "n/p",
+        description: "next/previous data page",
+    },
+    Binding {
+        keys: "Ctrl+d/Ctrl+u",
+        description: "move half page in data",
+    },
+    Binding {
+        keys: "g/G",
+        description: "move to start/end of data page",
+    },
+    Binding {
+        keys: "M",
+        description: "change data limit",
+    },
+    Binding {
+        keys: "c",
+        description: "count table rows",
+    },
+    Binding {
         keys: "l/Enter",
         description: "open or select database node",
     },

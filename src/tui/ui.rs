@@ -338,6 +338,7 @@ fn render_table_data(
         );
     } else {
         let visible_row_count = table_area.height.saturating_sub(1).max(1) as usize;
+        state.data_visible_row_count = visible_row_count;
         sync_data_row_offset(state, visible_row_count, data.rows.len());
         let row_start = state.data_row_offset;
         let row_end = (row_start + visible_row_count).min(data.rows.len());
@@ -401,9 +402,22 @@ fn render_table_data(
         frame.render_widget(table, table_area);
     }
 
+    let footer = if let Some(count) = state.table_count {
+        let pages = count.div_ceil(data.limit.max(1));
+        let current_page = if count == 0 {
+            0
+        } else {
+            data.offset / data.limit.max(1) + 1
+        };
+        format!(
+            "offset: {} | limit: {} | count: {} | page: {}/{}",
+            data.offset, data.limit, count, current_page, pages
+        )
+    } else {
+        format!("offset: {} | limit: {}", data.offset, data.limit)
+    };
     frame.render_widget(
-        Paragraph::new(format!("offset: {} | limit: {}", data.offset, data.limit))
-            .alignment(Alignment::Right),
+        Paragraph::new(footer).alignment(Alignment::Right),
         footer_area,
     );
 }
@@ -725,7 +739,7 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
             "j/k: select | c/Enter: connect | n: new | e: edit | i: info | I: notifications | t: test | d: delete | h: help | q/Q: quit"
         }
         View::Database(_) => {
-            "Ctrl+O: table list | Ctrl+F: filter | Tab: next view | Shift+Tab: previous view | 1/2: workspace tabs | h/l: collapse/open | j/k: move | Enter: toggle/select | v: visible DBs | q: connections | Q: quit"
+            "n/p: data pages | Ctrl+d/u: half page | g/G: top/bottom | M: limit | c: count | Ctrl+O: table list | h/l: collapse/open | q: connections"
         }
     };
 
@@ -768,8 +782,29 @@ fn render_modal(frame: &mut Frame, app: &App, modal: &Modal) {
             render_notifications_history_modal(frame, app, *selected, *details);
         }
         Modal::DatabaseVisibility(form) => render_database_visibility_modal(frame, form),
+        Modal::TableLimitInput { value } => render_table_limit_modal(frame, value),
         Modal::NewConnection(form) => render_new_connection_modal(frame, form),
     }
+}
+
+fn render_table_limit_modal(frame: &mut Frame, value: &str) {
+    let area = centered_rect(36, 20, frame.area());
+    frame.render_widget(Clear, area);
+    let block = Block::bordered().title(" Data limit ");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let lines = vec![
+        Line::from("Enter new limit:"),
+        Line::from(""),
+        Line::from(Span::styled(
+            format!(" {value} "),
+            Style::default().fg(Color::Black).bg(Color::Cyan),
+        )),
+        Line::from(""),
+        Line::from("Enter: apply | Esc/q: cancel"),
+    ];
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
 }
 
 fn render_database_visibility_modal(frame: &mut Frame, form: &DatabaseVisibilityForm) {

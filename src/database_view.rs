@@ -20,6 +20,8 @@ pub struct DatabaseViewState {
     pub selected_data_column: usize,
     pub data_row_offset: usize,
     pub data_column_offset: usize,
+    pub data_visible_row_count: usize,
+    pub table_count: Option<usize>,
     pub databases: Vec<DatabaseNode>,
     pub selected_row: usize,
 }
@@ -106,6 +108,8 @@ impl DatabaseViewState {
             selected_data_column: 0,
             data_row_offset: 0,
             data_column_offset: 0,
+            data_visible_row_count: 1,
+            table_count: None,
             databases: databases
                 .into_iter()
                 .map(|name| DatabaseNode {

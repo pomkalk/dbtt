@@ -232,6 +232,32 @@ impl DatabaseDriver for SqliteDriver {
             })
         })
     }
+
+    fn table_count<'a>(
+        &'a self,
+        connection: &'a Connection,
+        _database: &'a str,
+        entity: &'a DatabaseEntity,
+    ) -> super::MetadataFuture<'a, usize> {
+        Box::pin(async move {
+            let url = sqlite_url(connection)?;
+            let mut connection = SqliteConnection::connect(&url)
+                .await
+                .map_err(|error| error.to_string())?;
+            let sql = format!("SELECT COUNT(*) FROM {}", quote_identifier(&entity.name));
+            let count = sqlx::query_as::<_, (i64,)>(&sql)
+                .fetch_one(&mut connection)
+                .await
+                .map_err(|error| error.to_string())?
+                .0
+                .max(0) as usize;
+            connection
+                .close()
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(count)
+        })
+    }
 }
 
 fn sqlite_url(connection: &Connection) -> Result<String, String> {

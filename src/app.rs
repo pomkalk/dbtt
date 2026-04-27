@@ -11,7 +11,9 @@ use crate::{
         DatabaseFocus, DatabaseRow, DatabaseViewState, DatabaseVisibilityForm, LeftTab,
         SelectedEntity, TablePropertiesTab, WorkspaceTab,
     },
-    db::{list_databases, list_entities, table_data, table_properties, test_connection},
+    db::{
+        list_databases, list_entities, table_count, table_data, table_properties, test_connection,
+    },
     notifications::Notifications,
     settings::{ProjectSettings, save_settings},
 };
@@ -50,7 +52,17 @@ pub enum Modal {
         previous: Option<Box<Modal>>,
     },
     DatabaseVisibility(DatabaseVisibilityForm),
+    TableLimitInput {
+        value: String,
+    },
     NewConnection(NewConnectionForm),
+}
+
+#[derive(Debug, Clone, Copy)]
+enum PageRequest {
+    Next,
+    Previous,
+    Limit(usize),
 }
 
 impl App {
@@ -220,6 +232,70 @@ impl App {
                 state.selected_data_row = state.selected_data_row.saturating_sub(1);
                 self.view = View::Database(state);
             }
+            KeyCode::Char('d')
+                if key.modifiers.contains(KeyModifiers::CONTROL)
+                    && state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.move_data_cursor_half_page(&mut state, true);
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('u')
+                if key.modifiers.contains(KeyModifiers::CONTROL)
+                    && state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.move_data_cursor_half_page(&mut state, false);
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('g')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                state.selected_data_row = 0;
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('G')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                if let Some(data) = &state.selected_table_data {
+                    state.selected_data_row = data.rows.len().saturating_sub(1);
+                }
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('n')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.load_selected_table_page(state, PageRequest::Next)
+                    .await;
+            }
+            KeyCode::Char('p')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.load_selected_table_page(state, PageRequest::Previous)
+                    .await;
+            }
+            KeyCode::Char('M')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                let value = state
+                    .selected_table_data
+                    .as_ref()
+                    .map(|data| data.limit.to_string())
+                    .unwrap_or_else(|| "100".to_string());
+                self.view = View::Database(state);
+                self.modal = Some(Modal::TableLimitInput { value });
+            }
+            KeyCode::Char('c')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.count_selected_table(state).await;
+            }
             KeyCode::Char('1')
                 if matches!(
                     state.focus,
@@ -351,6 +427,7 @@ impl App {
             Modal::DatabaseVisibility(mut form) => {
                 self.handle_database_visibility_key(&mut form, key)
             }
+            Modal::TableLimitInput { value } => self.handle_table_limit_input_key(value, key).await,
             Modal::NewConnection(mut form) => {
                 self.handle_new_connection_form_key(&mut form, key).await
             }
@@ -499,6 +576,40 @@ impl App {
             }
             KeyCode::Enter => self.save_database_visibility(form),
             _ => self.modal = Some(Modal::DatabaseVisibility(form.clone())),
+        }
+    }
+
+    async fn handle_table_limit_input_key(&mut self, mut value: String, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {}
+            KeyCode::Enter => {
+                let Ok(limit) = value.parse::<usize>() else {
+                    self.notify_error("limit must be a positive number");
+                    self.modal = Some(Modal::TableLimitInput { value });
+                    return;
+                };
+                if limit == 0 {
+                    self.notify_error("limit must be greater than 0");
+                    self.modal = Some(Modal::TableLimitInput { value });
+                    return;
+                }
+
+                let View::Database(state) = std::mem::replace(&mut self.view, View::Connections)
+                else {
+                    return;
+                };
+                self.load_selected_table_page(state, PageRequest::Limit(limit))
+                    .await;
+            }
+            KeyCode::Backspace => {
+                value.pop();
+                self.modal = Some(Modal::TableLimitInput { value });
+            }
+            KeyCode::Char(char) if char.is_ascii_digit() => {
+                value.push(char);
+                self.modal = Some(Modal::TableLimitInput { value });
+            }
+            _ => self.modal = Some(Modal::TableLimitInput { value }),
         }
     }
 
@@ -784,6 +895,97 @@ impl App {
         }
     }
 
+    fn move_data_cursor_half_page(&self, state: &mut DatabaseViewState, down: bool) {
+        let step = (state.data_visible_row_count / 2).max(1);
+        if down {
+            if let Some(data) = &state.selected_table_data {
+                state.selected_data_row =
+                    (state.selected_data_row + step).min(data.rows.len().saturating_sub(1));
+            }
+        } else {
+            state.selected_data_row = state.selected_data_row.saturating_sub(step);
+        }
+    }
+
+    async fn load_selected_table_page(
+        &mut self,
+        mut state: DatabaseViewState,
+        request: PageRequest,
+    ) {
+        let Some(entity) = state.selected_entity.clone() else {
+            self.notify_error("no table selected");
+            self.view = View::Database(state);
+            return;
+        };
+        let Some(properties) = state.selected_table_properties.clone() else {
+            self.notify_error("table properties are not loaded");
+            self.view = View::Database(state);
+            return;
+        };
+
+        let current_limit = state
+            .selected_table_data
+            .as_ref()
+            .map(|data| data.limit)
+            .unwrap_or(100)
+            .max(1);
+        let current_offset = state
+            .selected_table_data
+            .as_ref()
+            .map(|data| data.offset)
+            .unwrap_or(0);
+        let (limit, mut offset) = match request {
+            PageRequest::Next => (current_limit, current_offset.saturating_add(current_limit)),
+            PageRequest::Previous => (current_limit, current_offset.saturating_sub(current_limit)),
+            PageRequest::Limit(limit) => (limit, current_offset),
+        };
+        if let Some(count) = state.table_count {
+            offset = clamp_page_offset(offset, limit, count);
+        }
+
+        let db_entity = crate::db::DatabaseEntity {
+            name: entity.name.clone(),
+            kind: entity.kind,
+        };
+        match table_data(
+            &state.connection,
+            &entity.database,
+            &db_entity,
+            &properties.columns,
+            limit,
+            offset,
+        )
+        .await
+        {
+            Ok(data) => {
+                state.selected_table_data = Some(data);
+                state.selected_data_row = 0;
+                state.selected_data_column = 0;
+                state.data_row_offset = 0;
+                state.data_column_offset = 0;
+            }
+            Err(error) => self.notify_error(format!("failed to load table data: {error}")),
+        }
+        self.view = View::Database(state);
+    }
+
+    async fn count_selected_table(&mut self, mut state: DatabaseViewState) {
+        let Some(entity) = state.selected_entity.clone() else {
+            self.notify_error("no table selected");
+            self.view = View::Database(state);
+            return;
+        };
+        let db_entity = crate::db::DatabaseEntity {
+            name: entity.name.clone(),
+            kind: entity.kind,
+        };
+        match table_count(&state.connection, &entity.database, &db_entity).await {
+            Ok(count) => state.table_count = Some(count),
+            Err(error) => self.notify_error(format!("failed to count table rows: {error}")),
+        }
+        self.view = View::Database(state);
+    }
+
     async fn open_selected_database_node(&mut self, mut state: DatabaseViewState, toggle: bool) {
         let Some(selected_row) = state.rows().get(state.selected_row).copied() else {
             self.view = View::Database(state);
@@ -831,6 +1033,7 @@ impl App {
                                     state.selected_data_column = 0;
                                     state.data_row_offset = 0;
                                     state.data_column_offset = 0;
+                                    state.table_count = None;
                                 }
                                 Err(error) => {
                                     state.selected_table_data = None;
@@ -962,5 +1165,15 @@ impl App {
         key.code == KeyCode::Char('I')
             && !key.modifiers.contains(KeyModifiers::CONTROL)
             && !key.modifiers.contains(KeyModifiers::ALT)
+    }
+}
+
+fn clamp_page_offset(offset: usize, limit: usize, count: usize) -> usize {
+    if count == 0 {
+        0
+    } else {
+        let limit = limit.max(1);
+        let last_page_offset = ((count - 1) / limit) * limit;
+        offset.min(last_page_offset)
     }
 }

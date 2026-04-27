@@ -265,6 +265,32 @@ impl DatabaseDriver for PostgresDriver {
             })
         })
     }
+
+    fn table_count<'a>(
+        &'a self,
+        connection: &'a Connection,
+        database: &'a str,
+        entity: &'a DatabaseEntity,
+    ) -> super::MetadataFuture<'a, usize> {
+        Box::pin(async move {
+            let mut connection = connect(connection, Some(database)).await?;
+            let sql = format!(
+                "SELECT COUNT(*)::bigint FROM {}",
+                quote_identifier(&entity.name)
+            );
+            let count = sqlx::query_as::<_, (i64,)>(&sql)
+                .fetch_one(&mut connection)
+                .await
+                .map_err(|error| error.to_string())?
+                .0
+                .max(0) as usize;
+            connection
+                .close()
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(count)
+        })
+    }
 }
 
 fn quote_identifier(value: &str) -> String {
