@@ -125,6 +125,10 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "execute pending table edits",
     },
     Binding {
+        keys: "u/U",
+        description: "remove pending cell/row edits",
+    },
+    Binding {
         keys: "v/V",
         description: "configure/reset table columns",
     },

@@ -384,6 +384,20 @@ impl App {
             {
                 self.open_pending_table_edits_modal(state);
             }
+            KeyCode::Char('u')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.remove_pending_edit_for_selected_cell(&mut state, false);
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('U')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.remove_pending_edit_for_selected_cell(&mut state, true);
+                self.view = View::Database(state);
+            }
             KeyCode::Char('v')
                 if state.focus == DatabaseFocus::WorkspaceBody
                     && state.workspace_tab == WorkspaceTab::Data =>
@@ -1074,6 +1088,43 @@ impl App {
             state.pending_edits.push(edit);
         }
         self.notify_success("cell edit queued");
+    }
+
+    fn remove_pending_edit_for_selected_cell(
+        &mut self,
+        state: &mut DatabaseViewState,
+        whole_row: bool,
+    ) {
+        let Some(entity) = &state.selected_entity else {
+            self.notify_error("no table selected");
+            return;
+        };
+        let Some(data) = &state.selected_table_data else {
+            self.notify_error("no table data loaded");
+            return;
+        };
+        let row_index = data.offset + state.selected_data_row;
+        let column_index = state.selected_data_column;
+        let before = state.pending_edits.len();
+        state.pending_edits.retain(|edit| {
+            if edit.database != entity.database || edit.entity != entity.name {
+                return true;
+            }
+            if whole_row {
+                edit.row_index != row_index
+            } else {
+                edit.row_index != row_index || edit.column_index != column_index
+            }
+        });
+
+        let removed = before.saturating_sub(state.pending_edits.len());
+        if removed == 0 {
+            self.notify("no pending edit selected");
+        } else if whole_row {
+            self.notify_success(format!("removed {removed} pending row edits"));
+        } else {
+            self.notify_success("pending cell edit removed");
+        }
     }
 
     async fn apply_pending_table_edits(&mut self, form: &PendingTableEditsForm) {
