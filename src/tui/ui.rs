@@ -852,7 +852,7 @@ fn render_database(frame: &mut Frame, area: Rect, state: &mut DatabaseViewState)
 fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
     let bindings = match app.view {
         View::Connections => {
-            "j/k: select | c/Enter: connect | n: new | e: edit | i: info | I: notifications | t: test | d: delete | h: help | q/Q: quit"
+            "j/k: select | c/Enter: connect | n: new | e: edit | i: info | I: notifications | t: test | d: delete | ?: help | q/Q: quit"
         }
         View::Database(_) => {
             "i: inspect cell | v/V: columns/reset | n/p: data pages | Ctrl+d/u: half page | M: limit | c: count | Ctrl+O: table list | q: connections"
@@ -860,7 +860,7 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
     };
 
     let footer = Paragraph::new(Line::from(Span::styled(
-        format!("{bindings} | press h for help"),
+        format!("{bindings} | press ? for help"),
         Style::default().fg(Color::Yellow),
     )));
     frame.render_widget(footer, area);
@@ -1225,7 +1225,7 @@ fn render_connection_info_modal(frame: &mut Frame, connection: &Connection) {
     ];
 
     lines.push(Line::from(""));
-    lines.push(Line::from("Esc/q/Enter: close | h: help"));
+    lines.push(Line::from("Esc/q/Enter: close | ?: help"));
 
     let paragraph = Paragraph::new(lines)
         .block(Block::bordered().title(" Connection info "))
@@ -2166,7 +2166,7 @@ fn render_help(frame: &mut Frame, app: &App) {
     lines.extend(bindings.iter().map(|binding| {
         Line::from(vec![
             Span::styled(
-                format!("{:<10}", binding.keys),
+                format!("{:<14}", binding.keys),
                 Style::default()
                     .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD),
@@ -2181,7 +2181,7 @@ fn render_help(frame: &mut Frame, app: &App) {
         lines.extend(MODAL_BINDINGS.iter().map(|binding| {
             Line::from(vec![
                 Span::styled(
-                    format!("{:<10}", binding.keys),
+                    format!("{:<14}", binding.keys),
                     Style::default()
                         .fg(Color::Cyan)
                         .add_modifier(Modifier::BOLD),
@@ -2197,7 +2197,7 @@ fn render_help(frame: &mut Frame, app: &App) {
         lines.extend(NEW_CONNECTION_BINDINGS.iter().map(|binding| {
             Line::from(vec![
                 Span::styled(
-                    format!("{:<10}", binding.keys),
+                    format!("{:<14}", binding.keys),
                     Style::default()
                         .fg(Color::Cyan)
                         .add_modifier(Modifier::BOLD),
@@ -2208,7 +2208,7 @@ fn render_help(frame: &mut Frame, app: &App) {
     }
 
     lines.push(Line::from(""));
-    lines.push(Line::from("Press h, q, Enter, or Esc to close this help."));
+    lines.push(Line::from("Press ?, q, Enter, or Esc to close this help."));
 
     let paragraph = Paragraph::new(lines)
         .block(Block::bordered().title(" Help "))

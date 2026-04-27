@@ -116,6 +116,11 @@ impl App {
             return;
         }
 
+        if key.code == KeyCode::Char('?') {
+            self.show_help = true;
+            return;
+        }
+
         if let Some(modal) = self.modal.take() {
             self.handle_modal_key(modal, key).await;
             return;
@@ -495,7 +500,7 @@ impl App {
     fn handle_info_modal_key(&mut self, connection: Connection, key: KeyEvent) {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => {}
-            KeyCode::Char('h') => {
+            KeyCode::Char('?') => {
                 self.modal = Some(Modal::ConnectionInfo { connection });
                 self.show_help = true;
             }
@@ -953,7 +958,7 @@ impl App {
 
     fn handle_help_key(&mut self, key: KeyEvent) {
         match key.code {
-            KeyCode::Char('h') | KeyCode::Char('q') | KeyCode::Esc | KeyCode::Enter => {
+            KeyCode::Char('?') | KeyCode::Char('q') | KeyCode::Esc | KeyCode::Enter => {
                 self.show_help = false
             }
             KeyCode::Char('Q') => self.should_quit = true,

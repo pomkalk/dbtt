@@ -53,7 +53,7 @@ pub const CONNECTIONS_BINDINGS: &[Binding] = &[
         description: "delete selected",
     },
     Binding {
-        keys: "h",
+        keys: "?",
         description: "help",
     },
     Binding {
@@ -112,6 +112,10 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "configure/reset table columns",
     },
     Binding {
+        keys: "f/F",
+        description: "configure/reset filter and sort",
+    },
+    Binding {
         keys: "l/Enter",
         description: "open or select database node",
     },
@@ -135,6 +139,10 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         keys: "I",
         description: "notification history",
     },
+    Binding {
+        keys: "?",
+        description: "help",
+    },
 ];
 
 pub const MODAL_BINDINGS: &[Binding] = &[
@@ -145,6 +153,10 @@ pub const MODAL_BINDINGS: &[Binding] = &[
     Binding {
         keys: "n/Esc/q",
         description: "cancel",
+    },
+    Binding {
+        keys: "?",
+        description: "help",
     },
 ];
 
@@ -190,6 +202,10 @@ pub const NEW_CONNECTION_BINDINGS: &[Binding] = &[
         description: "notification history",
     },
     Binding {
+        keys: "?",
+        description: "help",
+    },
+    Binding {
         keys: "arrows",
         description: "also navigate dropdowns and file picker",
     },
@@ -209,7 +225,7 @@ pub fn action_for_key(key: KeyEvent) -> Action {
         KeyCode::Char('i') => Action::ShowInfo,
         KeyCode::Char('t') => Action::TestConnection,
         KeyCode::Char('c') | KeyCode::Enter => Action::Connect,
-        KeyCode::Char('h') => Action::ToggleHelp,
+        KeyCode::Char('?') => Action::ToggleHelp,
         KeyCode::Char('y') => Action::Confirm,
         KeyCode::Esc => Action::Cancel,
         KeyCode::Char('q') | KeyCode::Char('Q') => Action::Quit,
@@ -221,7 +237,7 @@ pub fn modal_action_for_key(key: KeyEvent) -> Action {
     match key.code {
         KeyCode::Char('y') | KeyCode::Enter => Action::Confirm,
         KeyCode::Char('n') | KeyCode::Char('q') | KeyCode::Esc => Action::Cancel,
-        KeyCode::Char('h') => Action::ToggleHelp,
+        KeyCode::Char('?') => Action::ToggleHelp,
         KeyCode::Char('Q') => Action::Quit,
         _ => Action::None,
     }
