@@ -11,6 +11,7 @@ pub enum Action {
     ShowInfo,
     TestConnection,
     ToggleHelp,
+    Refresh,
     Confirm,
     Cancel,
     Quit,
@@ -55,6 +56,10 @@ pub const CONNECTIONS_BINDINGS: &[Binding] = &[
     Binding {
         keys: "?",
         description: "help",
+    },
+    Binding {
+        keys: "R",
+        description: "refresh current view",
     },
     Binding {
         keys: "q/Q",
@@ -143,6 +148,10 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         keys: "?",
         description: "help",
     },
+    Binding {
+        keys: "R",
+        description: "refresh current view",
+    },
 ];
 
 pub const MODAL_BINDINGS: &[Binding] = &[
@@ -157,6 +166,10 @@ pub const MODAL_BINDINGS: &[Binding] = &[
     Binding {
         keys: "?",
         description: "help",
+    },
+    Binding {
+        keys: "R",
+        description: "refresh current view",
     },
 ];
 
@@ -226,6 +239,7 @@ pub fn action_for_key(key: KeyEvent) -> Action {
         KeyCode::Char('t') => Action::TestConnection,
         KeyCode::Char('c') | KeyCode::Enter => Action::Connect,
         KeyCode::Char('?') => Action::ToggleHelp,
+        KeyCode::Char('R') => Action::Refresh,
         KeyCode::Char('y') => Action::Confirm,
         KeyCode::Esc => Action::Cancel,
         KeyCode::Char('q') | KeyCode::Char('Q') => Action::Quit,
@@ -238,6 +252,7 @@ pub fn modal_action_for_key(key: KeyEvent) -> Action {
         KeyCode::Char('y') | KeyCode::Enter => Action::Confirm,
         KeyCode::Char('n') | KeyCode::Char('q') | KeyCode::Esc => Action::Cancel,
         KeyCode::Char('?') => Action::ToggleHelp,
+        KeyCode::Char('R') => Action::Refresh,
         KeyCode::Char('Q') => Action::Quit,
         _ => Action::None,
     }

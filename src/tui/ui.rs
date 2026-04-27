@@ -852,10 +852,10 @@ fn render_database(frame: &mut Frame, area: Rect, state: &mut DatabaseViewState)
 fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
     let bindings = match app.view {
         View::Connections => {
-            "j/k: select | c/Enter: connect | n: new | e: edit | i: info | I: notifications | t: test | d: delete | ?: help | q/Q: quit"
+            "j/k: select | c/Enter: connect | R: refresh | n: new | e: edit | i: info | I: notifications | t: test | d: delete | ?: help | q/Q: quit"
         }
         View::Database(_) => {
-            "i: inspect cell | v/V: columns/reset | n/p: data pages | Ctrl+d/u: half page | M: limit | c: count | Ctrl+O: table list | q: connections"
+            "R: refresh | i: inspect cell | v/V: columns/reset | n/p: data pages | Ctrl+d/u: half page | M: limit | c: count | Ctrl+O: table list | q: connections"
         }
     };
 

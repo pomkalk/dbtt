@@ -6,7 +6,7 @@ use ratatui::widgets::ListState;
 use crate::{
     bindings::{self, Action},
     connection_form::{FormAction, NewConnectionForm},
-    connections::{Connection, save_connections},
+    connections::{Connection, load_connections, save_connections},
     database_view::{
         DatabaseFocus, DatabaseRow, DatabaseViewState, DatabaseVisibilityForm, LeftTab,
         SelectedEntity, TableColumnsForm, TablePropertiesTab, TableQueryFocus, TableQueryForm,
@@ -148,6 +148,7 @@ impl App {
             Action::TestConnection => self.test_selected_connection().await,
             Action::Connect => self.open_selected_connection().await,
             Action::ToggleHelp => self.show_help = true,
+            Action::Refresh => self.refresh_connections(),
             Action::Quit => self.should_quit = true,
             Action::None | Action::Confirm | Action::Cancel => {}
         }
@@ -166,6 +167,9 @@ impl App {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {}
             KeyCode::Char('Q') => self.should_quit = true,
+            KeyCode::Char('R') => {
+                self.refresh_database_view(state).await;
+            }
             KeyCode::Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 state.focus = DatabaseFocus::Left;
                 state.left_tab = LeftTab::Db;
@@ -524,6 +528,13 @@ impl App {
                     connection_name,
                 });
                 self.show_help = true;
+            }
+            Action::Refresh => {
+                self.modal = Some(Modal::ConfirmDelete {
+                    connection_id,
+                    connection_name,
+                });
+                self.refresh_connections();
             }
             Action::Quit => self.should_quit = true,
             _ => {
@@ -1000,6 +1011,27 @@ impl App {
         self.connection_list_state.select(Some(previous));
     }
 
+    fn refresh_connections(&mut self) {
+        let selected_id = self
+            .selected_connection()
+            .map(|connection| connection.id.clone());
+        match load_connections(&self.project_path) {
+            Ok(connections) => {
+                self.connections = connections;
+                let selected = selected_id
+                    .and_then(|id| {
+                        self.connections
+                            .iter()
+                            .position(|connection| connection.id == id)
+                    })
+                    .or_else(|| (!self.connections.is_empty()).then_some(0));
+                self.connection_list_state.select(selected);
+                self.notify_success("connections refreshed");
+            }
+            Err(error) => self.notify_error(format!("failed to refresh connections: {error}")),
+        }
+    }
+
     fn confirm_delete_selected_connection(&mut self) {
         match self.selected_connection() {
             Some(connection) => {
@@ -1230,6 +1262,81 @@ impl App {
         } else {
             state.selected_data_row = state.selected_data_row.saturating_sub(step);
         }
+    }
+
+    async fn refresh_database_view(&mut self, mut state: DatabaseViewState) {
+        if state.selected_entity.is_some() {
+            self.refresh_selected_table(state).await;
+            return;
+        }
+
+        for database in &mut state.databases {
+            if database.expanded {
+                database.entities = None;
+            }
+        }
+        self.load_expanded_database_entities(&mut state).await;
+        self.notify_success("database view refreshed");
+        self.view = View::Database(state);
+    }
+
+    async fn refresh_selected_table(&mut self, mut state: DatabaseViewState) {
+        let Some(entity) = state.selected_entity.clone() else {
+            self.view = View::Database(state);
+            return;
+        };
+        let db_entity = crate::db::DatabaseEntity {
+            name: entity.name.clone(),
+            kind: entity.kind,
+        };
+        let limit = state
+            .selected_table_data
+            .as_ref()
+            .map(|data| data.limit)
+            .unwrap_or(100);
+        let offset = state
+            .selected_table_data
+            .as_ref()
+            .map(|data| data.offset)
+            .unwrap_or(0);
+
+        match table_properties(&state.connection, &entity.database, &db_entity).await {
+            Ok(properties) => {
+                match table_data(
+                    &state.connection,
+                    &entity.database,
+                    &db_entity,
+                    &properties.columns,
+                    limit,
+                    offset,
+                    &state.table_filter,
+                    &state.table_sort,
+                )
+                .await
+                {
+                    Ok(data) => {
+                        state.selected_table_data = Some(data);
+                        state.selected_data_row = state.selected_data_row.min(
+                            state
+                                .selected_table_data
+                                .as_ref()
+                                .map_or(0, |data| data.rows.len().saturating_sub(1)),
+                        );
+                        state.selected_table_properties = Some(properties);
+                        state.data_row_offset = 0;
+                        state.data_column_offset = 0;
+                        state.table_count = None;
+                        self.notify_success("table refreshed");
+                    }
+                    Err(error) => {
+                        self.notify_error(format!("failed to refresh table data: {error}"))
+                    }
+                }
+            }
+            Err(error) => self.notify_error(format!("failed to refresh table properties: {error}")),
+        }
+
+        self.view = View::Database(state);
     }
 
     async fn load_selected_table_page(
