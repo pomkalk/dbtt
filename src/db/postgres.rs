@@ -5,7 +5,10 @@ use sqlx::{
 
 use crate::{
     connections::Connection,
-    db::{DatabaseDriver, DatabaseEntity, DatabaseEntityKind},
+    db::{
+        DatabaseDriver, DatabaseEntity, DatabaseEntityKind, TableColumn, TableIndex, TableInfoItem,
+        TableProperties,
+    },
 };
 
 pub struct PostgresDriver;
@@ -84,6 +87,120 @@ impl DatabaseDriver for PostgresDriver {
                 .await
                 .map_err(|error| error.to_string())?;
             Ok(entities)
+        })
+    }
+
+    fn table_properties<'a>(
+        &'a self,
+        connection: &'a Connection,
+        database: &'a str,
+        entity: &'a DatabaseEntity,
+    ) -> super::MetadataFuture<'a, TableProperties> {
+        Box::pin(async move {
+            let mut connection = connect(connection, Some(database)).await?;
+            let columns = sqlx::query_as::<_, (String, String, String, Option<String>, bool)>(
+                "SELECT c.column_name, c.data_type, c.is_nullable, c.column_default, \
+                 EXISTS ( \
+                    SELECT 1 FROM information_schema.table_constraints tc \
+                    JOIN information_schema.key_column_usage kcu \
+                      ON tc.constraint_name = kcu.constraint_name \
+                     AND tc.table_schema = kcu.table_schema \
+                    WHERE tc.constraint_type = 'PRIMARY KEY' \
+                      AND tc.table_schema = c.table_schema \
+                      AND tc.table_name = c.table_name \
+                      AND kcu.column_name = c.column_name \
+                 ) AS is_primary_key \
+                 FROM information_schema.columns c \
+                 WHERE c.table_schema = 'public' AND c.table_name = $1 \
+                 ORDER BY c.ordinal_position",
+            )
+            .bind(&entity.name)
+            .fetch_all(&mut connection)
+            .await
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .map(
+                |(name, data_type, is_nullable, default_value, primary_key)| TableColumn {
+                    name,
+                    data_type,
+                    nullable: is_nullable == "YES",
+                    default_value,
+                    primary_key,
+                },
+            )
+            .collect::<Vec<_>>();
+
+            let indexes = sqlx::query_as::<_, (String, String)>(
+                "SELECT indexname, indexdef FROM pg_indexes \
+                 WHERE schemaname = 'public' AND tablename = $1 \
+                 ORDER BY indexname",
+            )
+            .bind(&entity.name)
+            .fetch_all(&mut connection)
+            .await
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .map(|(name, definition)| TableIndex {
+                unique: definition.to_lowercase().contains("unique index"),
+                name,
+                columns: Vec::new(),
+                definition: Some(definition),
+            })
+            .collect::<Vec<_>>();
+
+            let table_info = sqlx::query_as::<_, (String, Option<i64>)>(
+                "SELECT t.table_type, c.reltuples::bigint \
+                 FROM information_schema.tables t \
+                 LEFT JOIN pg_class c ON c.relname = t.table_name \
+                 WHERE t.table_schema = 'public' AND t.table_name = $1",
+            )
+            .bind(&entity.name)
+            .fetch_optional(&mut connection)
+            .await
+            .map_err(|error| error.to_string())?;
+            connection
+                .close()
+                .await
+                .map_err(|error| error.to_string())?;
+
+            let mut info = vec![
+                TableInfoItem {
+                    label: "Database".to_string(),
+                    value: database.to_string(),
+                },
+                TableInfoItem {
+                    label: "Schema".to_string(),
+                    value: "public".to_string(),
+                },
+                TableInfoItem {
+                    label: "Name".to_string(),
+                    value: entity.name.clone(),
+                },
+                TableInfoItem {
+                    label: "Kind".to_string(),
+                    value: entity.kind.label().to_string(),
+                },
+            ];
+            if let Some((table_type, rows)) = table_info {
+                info.extend([
+                    TableInfoItem {
+                        label: "Table type".to_string(),
+                        value: table_type,
+                    },
+                    TableInfoItem {
+                        label: "Rows estimate".to_string(),
+                        value: rows
+                            .map(|rows| rows.to_string())
+                            .unwrap_or_else(|| "-".to_string()),
+                    },
+                ]);
+            }
+
+            Ok(TableProperties {
+                columns,
+                indexes,
+                info,
+            })
         })
     }
 }

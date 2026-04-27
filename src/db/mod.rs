@@ -18,6 +18,12 @@ pub trait DatabaseDriver {
         connection: &'a Connection,
         database: &'a str,
     ) -> MetadataFuture<'a, Vec<DatabaseEntity>>;
+    fn table_properties<'a>(
+        &'a self,
+        connection: &'a Connection,
+        database: &'a str,
+        entity: &'a DatabaseEntity,
+    ) -> MetadataFuture<'a, TableProperties>;
 }
 
 pub(super) type MetadataFuture<'a, T> =
@@ -33,6 +39,45 @@ pub struct DatabaseEntity {
 pub enum DatabaseEntityKind {
     Table,
     View,
+}
+
+impl DatabaseEntityKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Table => "table",
+            Self::View => "view",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TableProperties {
+    pub columns: Vec<TableColumn>,
+    pub indexes: Vec<TableIndex>,
+    pub info: Vec<TableInfoItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableColumn {
+    pub name: String,
+    pub data_type: String,
+    pub nullable: bool,
+    pub default_value: Option<String>,
+    pub primary_key: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableIndex {
+    pub name: String,
+    pub columns: Vec<String>,
+    pub unique: bool,
+    pub definition: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableInfoItem {
+    pub label: String,
+    pub value: String,
 }
 
 pub async fn test_connection(connection: &Connection) -> Result<(), String> {
@@ -71,6 +116,18 @@ pub async fn list_entities(
     let driver = driver_for_connection(connection)?;
     driver
         .list_entities(connection, database)
+        .await
+        .map_err(short_error)
+}
+
+pub async fn table_properties(
+    connection: &Connection,
+    database: &str,
+    entity: &DatabaseEntity,
+) -> Result<TableProperties, String> {
+    let driver = driver_for_connection(connection)?;
+    driver
+        .table_properties(connection, database, entity)
         .await
         .map_err(short_error)
 }

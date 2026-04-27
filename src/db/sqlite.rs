@@ -2,7 +2,10 @@ use sqlx::{Connection as _, sqlite::SqliteConnection};
 
 use crate::{
     connections::Connection,
-    db::{DatabaseDriver, DatabaseEntity, DatabaseEntityKind},
+    db::{
+        DatabaseDriver, DatabaseEntity, DatabaseEntityKind, TableColumn, TableIndex, TableInfoItem,
+        TableProperties,
+    },
 };
 
 pub struct SqliteDriver;
@@ -71,6 +74,99 @@ impl DatabaseDriver for SqliteDriver {
             Ok(entities)
         })
     }
+
+    fn table_properties<'a>(
+        &'a self,
+        connection: &'a Connection,
+        database: &'a str,
+        entity: &'a DatabaseEntity,
+    ) -> super::MetadataFuture<'a, TableProperties> {
+        Box::pin(async move {
+            let url = sqlite_url(connection)?;
+            let mut connection = SqliteConnection::connect(&url)
+                .await
+                .map_err(|error| error.to_string())?;
+            let table_name = quote_identifier(&entity.name);
+
+            let columns = sqlx::query_as::<_, (i64, String, String, i64, Option<String>, i64)>(
+                &format!("PRAGMA table_info({table_name})"),
+            )
+            .fetch_all(&mut connection)
+            .await
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .map(
+                |(_, name, data_type, not_null, default_value, primary_key)| TableColumn {
+                    name,
+                    data_type,
+                    nullable: not_null == 0,
+                    default_value,
+                    primary_key: primary_key > 0,
+                },
+            )
+            .collect::<Vec<_>>();
+
+            let mut indexes = Vec::new();
+            for (_, name, unique, _, _) in sqlx::query_as::<_, (i64, String, i64, String, i64)>(
+                &format!("PRAGMA index_list({table_name})"),
+            )
+            .fetch_all(&mut connection)
+            .await
+            .map_err(|error| error.to_string())?
+            {
+                let index_name = quote_identifier(&name);
+                let columns = sqlx::query_as::<_, (i64, i64, String)>(&format!(
+                    "PRAGMA index_info({index_name})"
+                ))
+                .fetch_all(&mut connection)
+                .await
+                .map_err(|error| error.to_string())?
+                .into_iter()
+                .map(|(_, _, column)| column)
+                .collect();
+                indexes.push(TableIndex {
+                    name,
+                    columns,
+                    unique: unique == 1,
+                    definition: None,
+                });
+            }
+
+            let row_count =
+                sqlx::query_as::<_, (i64,)>(&format!("SELECT COUNT(*) FROM {table_name}"))
+                    .fetch_one(&mut connection)
+                    .await
+                    .map(|row| row.0.to_string())
+                    .unwrap_or_else(|_| "-".to_string());
+            connection
+                .close()
+                .await
+                .map_err(|error| error.to_string())?;
+
+            Ok(TableProperties {
+                columns,
+                indexes,
+                info: vec![
+                    TableInfoItem {
+                        label: "Database".to_string(),
+                        value: database.to_string(),
+                    },
+                    TableInfoItem {
+                        label: "Name".to_string(),
+                        value: entity.name.clone(),
+                    },
+                    TableInfoItem {
+                        label: "Kind".to_string(),
+                        value: entity.kind.label().to_string(),
+                    },
+                    TableInfoItem {
+                        label: "Rows".to_string(),
+                        value: row_count,
+                    },
+                ],
+            })
+        })
+    }
 }
 
 fn sqlite_url(connection: &Connection) -> Result<String, String> {
@@ -94,4 +190,8 @@ fn sqlite_database_name(connection: &Connection) -> String {
         .map(|name| name.to_string_lossy().to_string())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "main".to_string())
+}
+
+fn quote_identifier(value: &str) -> String {
+    format!("\"{}\"", value.replace('"', "\"\""))
 }

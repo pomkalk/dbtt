@@ -9,9 +9,9 @@ use crate::{
     connections::{Connection, save_connections},
     database_view::{
         DatabaseFocus, DatabaseViewState, DatabaseVisibilityForm, LeftTab, SelectedEntity,
-        WorkspaceTab,
+        TablePropertiesTab, WorkspaceTab,
     },
-    db::{list_databases, list_entities, test_connection},
+    db::{list_databases, list_entities, table_properties, test_connection},
     notifications::Notifications,
     settings::{ProjectSettings, save_settings},
 };
@@ -167,6 +167,27 @@ impl App {
                     DatabaseFocus::WorkspaceTabs => DatabaseFocus::Left,
                     DatabaseFocus::WorkspaceBody => DatabaseFocus::WorkspaceTabs,
                 };
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('1')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::TableProperties =>
+            {
+                state.table_properties_tab = TablePropertiesTab::Structure;
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('2')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::TableProperties =>
+            {
+                state.table_properties_tab = TablePropertiesTab::Indexes;
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('3')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::TableProperties =>
+            {
+                state.table_properties_tab = TablePropertiesTab::Info;
                 self.view = View::Database(state);
             }
             KeyCode::Char('1')
@@ -712,8 +733,22 @@ impl App {
                 });
 
                 if let Some(entity) = selected_entity {
+                    let properties_entity = crate::db::DatabaseEntity {
+                        name: entity.name.clone(),
+                        kind: entity.kind,
+                    };
+                    match table_properties(&state.connection, &entity.database, &properties_entity)
+                        .await
+                    {
+                        Ok(properties) => state.selected_table_properties = Some(properties),
+                        Err(error) => {
+                            state.selected_table_properties = None;
+                            self.notify_error(format!("failed to load table properties: {error}"));
+                        }
+                    }
                     state.selected_entity = Some(entity);
                     state.workspace_tab = WorkspaceTab::Data;
+                    state.table_properties_tab = TablePropertiesTab::Structure;
                     state.focus = DatabaseFocus::WorkspaceTabs;
                     state.reset_filter_and_reveal_entity(database_index, entity_index);
                 }

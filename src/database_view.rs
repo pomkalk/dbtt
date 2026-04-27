@@ -1,4 +1,7 @@
-use crate::{connections::Connection, db::DatabaseEntity};
+use crate::{
+    connections::Connection,
+    db::{DatabaseEntity, TableProperties},
+};
 
 #[derive(Debug, Clone)]
 pub struct DatabaseViewState {
@@ -8,7 +11,9 @@ pub struct DatabaseViewState {
     pub navigation_filter: String,
     pub is_filtering_navigation: bool,
     pub workspace_tab: WorkspaceTab,
+    pub table_properties_tab: TablePropertiesTab,
     pub selected_entity: Option<SelectedEntity>,
+    pub selected_table_properties: Option<TableProperties>,
     pub databases: Vec<DatabaseNode>,
     pub selected_row: usize,
 }
@@ -31,6 +36,13 @@ pub enum LeftTab {
 pub enum WorkspaceTab {
     Data,
     TableProperties,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TablePropertiesTab {
+    Structure,
+    Indexes,
+    Info,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,7 +92,9 @@ impl DatabaseViewState {
             navigation_filter: String::new(),
             is_filtering_navigation: false,
             workspace_tab: WorkspaceTab::Data,
+            table_properties_tab: TablePropertiesTab::Structure,
             selected_entity: None,
+            selected_table_properties: None,
             databases: databases
                 .into_iter()
                 .map(|name| DatabaseNode {

@@ -16,7 +16,7 @@ use crate::{
     connections::Connection,
     database_view::{
         DatabaseFocus, DatabaseRow, DatabaseViewState, DatabaseVisibilityForm, LeftTab,
-        WorkspaceTab,
+        TablePropertiesTab, WorkspaceTab,
     },
     db::DatabaseEntityKind,
     file_picker::FilePickerState,
@@ -262,36 +262,186 @@ fn render_workspace_tabs(frame: &mut Frame, active_tab: WorkspaceTab, focused: b
 }
 
 fn render_workspace_body(frame: &mut Frame, state: &DatabaseViewState, area: Rect) {
-    let title = state
+    let entity_title = state
         .selected_entity
         .as_ref()
         .map(|entity| format!("{}.{}", entity.database, entity.name))
         .unwrap_or_else(|| "No table selected".to_string());
-    let text = vec![
-        Line::from(Span::styled(
-            title,
-            Style::default().add_modifier(Modifier::BOLD),
-        )),
-        Line::from(""),
-        Line::from("Not implemented"),
-        Line::from(""),
-        Line::from("Tab: switch workspace view | Shift+Tab: focus navigation"),
-    ];
-    let paragraph = Paragraph::new(text)
-        .block(
-            Block::bordered()
-                .title(if state.focus == DatabaseFocus::WorkspaceBody {
-                    " Active view * "
-                } else {
-                    " Active view "
-                })
-                .border_style(focus_border_style(
-                    state.focus == DatabaseFocus::WorkspaceBody,
+    let title = workspace_body_title(state);
+    let block = Block::bordered()
+        .title(title.as_str())
+        .border_style(focus_border_style(
+            state.focus == DatabaseFocus::WorkspaceBody,
+        ));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    match state.workspace_tab {
+        WorkspaceTab::Data => {
+            let text = vec![
+                Line::from(Span::styled(
+                    entity_title,
+                    Style::default().add_modifier(Modifier::BOLD),
                 )),
-        )
-        .alignment(Alignment::Center)
-        .wrap(Wrap { trim: true });
-    frame.render_widget(paragraph, area);
+                Line::from(""),
+                Line::from("Not implemented"),
+                Line::from(""),
+                Line::from("Tab: next view | Shift+Tab: previous view"),
+            ];
+            frame.render_widget(
+                Paragraph::new(text)
+                    .alignment(Alignment::Center)
+                    .wrap(Wrap { trim: true }),
+                inner,
+            );
+        }
+        WorkspaceTab::TableProperties => render_table_properties(frame, state, inner),
+    }
+}
+
+fn workspace_body_title(state: &DatabaseViewState) -> String {
+    let title = match state.workspace_tab {
+        WorkspaceTab::Data => "Data preview",
+        WorkspaceTab::TableProperties => match state.table_properties_tab {
+            TablePropertiesTab::Structure => "Table properties: Structure",
+            TablePropertiesTab::Indexes => "Table properties: Indexes",
+            TablePropertiesTab::Info => "Table properties: Table info",
+        },
+    };
+
+    if state.focus == DatabaseFocus::WorkspaceBody {
+        format!(" {title} * ")
+    } else {
+        format!(" {title} ")
+    }
+}
+
+fn render_table_properties(frame: &mut Frame, state: &DatabaseViewState, area: Rect) {
+    let [tabs_area, content_area] =
+        Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(area);
+    render_table_properties_tabs(frame, state.table_properties_tab, tabs_area);
+
+    let Some(properties) = &state.selected_table_properties else {
+        frame.render_widget(
+            Paragraph::new("No table properties loaded.")
+                .alignment(Alignment::Center)
+                .wrap(Wrap { trim: true }),
+            content_area,
+        );
+        return;
+    };
+
+    match state.table_properties_tab {
+        TablePropertiesTab::Structure => {
+            render_table_structure(frame, &properties.columns, content_area)
+        }
+        TablePropertiesTab::Indexes => {
+            render_table_indexes(frame, &properties.indexes, content_area)
+        }
+        TablePropertiesTab::Info => render_table_info(frame, &properties.info, content_area),
+    }
+}
+
+fn render_table_properties_tabs(frame: &mut Frame, active_tab: TablePropertiesTab, area: Rect) {
+    let line = Line::from(vec![
+        Span::styled(
+            " Structure [1] ",
+            tab_style(active_tab == TablePropertiesTab::Structure),
+        ),
+        Span::raw(" "),
+        Span::styled(
+            " Indexes [2] ",
+            tab_style(active_tab == TablePropertiesTab::Indexes),
+        ),
+        Span::raw(" "),
+        Span::styled(
+            " Info [3] ",
+            tab_style(active_tab == TablePropertiesTab::Info),
+        ),
+    ]);
+    frame.render_widget(Paragraph::new(line), area);
+}
+
+fn render_table_structure(frame: &mut Frame, columns: &[crate::db::TableColumn], area: Rect) {
+    let mut lines = vec![Line::from(Span::styled(
+        format!(
+            "{:<24} {:<24} {:<8} {:<8} {}",
+            "Column", "Type", "Null", "PK", "Default"
+        ),
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD),
+    ))];
+
+    if columns.is_empty() {
+        lines.push(Line::from("No columns found."));
+    } else {
+        lines.extend(columns.iter().map(|column| {
+            Line::from(format!(
+                "{:<24} {:<24} {:<8} {:<8} {}",
+                truncate(&column.name, 24),
+                truncate(&column.data_type, 24),
+                if column.nullable { "yes" } else { "no" },
+                if column.primary_key { "yes" } else { "no" },
+                column.default_value.as_deref().unwrap_or("-")
+            ))
+        }));
+    }
+
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
+}
+
+fn render_table_indexes(frame: &mut Frame, indexes: &[crate::db::TableIndex], area: Rect) {
+    let mut lines = Vec::new();
+    if indexes.is_empty() {
+        lines.push(Line::from("No indexes found."));
+    } else {
+        for index in indexes {
+            lines.push(Line::from(vec![
+                Span::styled(
+                    index.name.clone(),
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(if index.unique { " unique" } else { "" }),
+            ]));
+            if !index.columns.is_empty() {
+                lines.push(Line::from(format!(
+                    "  columns: {}",
+                    index.columns.join(", ")
+                )));
+            }
+            if let Some(definition) = &index.definition {
+                lines.push(Line::from(format!("  {definition}")));
+            }
+            lines.push(Line::from(""));
+        }
+    }
+
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
+}
+
+fn render_table_info(frame: &mut Frame, info: &[crate::db::TableInfoItem], area: Rect) {
+    let lines = if info.is_empty() {
+        vec![Line::from("No table info found.")]
+    } else {
+        info.iter()
+            .map(|item| {
+                Line::from(vec![
+                    Span::styled(
+                        format!("{:<18}", item.label),
+                        Style::default()
+                            .fg(Color::Yellow)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::raw(item.value.clone()),
+                ])
+            })
+            .collect::<Vec<_>>()
+    };
+
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
 }
 
 fn render_database_tree(frame: &mut Frame, state: &DatabaseViewState, area: Rect) {
@@ -1357,6 +1507,18 @@ fn short_notification_text(message: &str) -> String {
         .collect::<String>();
     value.push_str("...");
     value
+}
+
+fn truncate(value: &str, max_len: usize) -> String {
+    if value.chars().count() <= max_len {
+        value.to_string()
+    } else {
+        value
+            .chars()
+            .take(max_len.saturating_sub(1))
+            .chain(std::iter::once('…'))
+            .collect()
+    }
 }
 
 fn notification_kind_label(kind: NotificationKind) -> &'static str {
