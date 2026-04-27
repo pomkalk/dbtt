@@ -393,6 +393,7 @@ fn render_table_data(
 
                 for (column_index, _) in &visible_columns {
                     let value = row.get(*column_index).map(String::as_str).unwrap_or("");
+                    let display_value = table_display_value(value);
                     let selected = state.focus == DatabaseFocus::WorkspaceBody
                         && state.workspace_tab == WorkspaceTab::Data
                         && state.selected_data_row == row_index
@@ -406,7 +407,7 @@ fn render_table_data(
                         Style::default()
                     };
                     cells.push(Cell::from("│").style(grid_style));
-                    cells.push(Cell::from(value.to_string()).style(style));
+                    cells.push(Cell::from(display_value).style(style));
                 }
 
                 Row::new(cells)
@@ -1690,6 +1691,14 @@ fn visible_data_columns(
     }
 
     columns
+}
+
+fn table_display_value(value: &str) -> String {
+    if value.is_empty() {
+        "[EMPTY]".to_string()
+    } else {
+        value.to_string()
+    }
 }
 
 fn data_column_width(

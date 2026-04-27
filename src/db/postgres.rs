@@ -247,7 +247,7 @@ impl DatabaseDriver for PostgresDriver {
                             row.try_get::<Option<String>, _>(index)
                                 .ok()
                                 .flatten()
-                                .unwrap_or_else(|| "NULL".to_string())
+                                .unwrap_or_else(|| "[NULL]".to_string())
                         })
                         .collect::<Vec<_>>()
                 })
