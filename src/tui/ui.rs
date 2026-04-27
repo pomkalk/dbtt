@@ -278,14 +278,31 @@ fn focus_border_style(focused: bool) -> Style {
 
 fn render_database(frame: &mut Frame, _app: &App, area: Rect, state: &DatabaseViewState) {
     let [title_area, content_area] =
-        Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(area);
+        Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).areas(area);
+    let driver = state
+        .connection
+        .driver
+        .as_deref()
+        .unwrap_or("unknown")
+        .to_string();
     frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            state.connection.name.clone(),
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        )))
+        Paragraph::new(Line::from(vec![
+            Span::styled(
+                "Connection ",
+                Style::default()
+                    .fg(Color::DarkGray)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                state.connection.name.clone(),
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled("  •  ", Style::default().fg(Color::DarkGray)),
+            Span::styled(driver, Style::default().fg(Color::Yellow)),
+        ]))
+        .block(Block::bordered().title(" Active connection "))
         .alignment(Alignment::Center),
         title_area,
     );
