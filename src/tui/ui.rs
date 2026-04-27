@@ -1,6 +1,6 @@
 use ratatui::{
     Frame,
-    layout::{Alignment, Constraint, Direction, Layout, Rect},
+    layout::{Alignment, Constraint, Direction, Layout, Position, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Clear, List, ListItem, Paragraph, Wrap},
@@ -537,7 +537,11 @@ fn render_connection_form_overlay(
     match overlay {
         FormOverlay::DbKindDropdown => render_db_kind_dropdown(frame, form),
         FormOverlay::SshAuthDropdown => render_ssh_auth_dropdown(frame, form),
-        FormOverlay::TextInput { focus, value } => render_text_input_overlay(frame, *focus, value),
+        FormOverlay::TextInput {
+            focus,
+            value,
+            cursor,
+        } => render_text_input_overlay(frame, *focus, value, *cursor),
         FormOverlay::FilePicker { picker, .. } => render_file_picker(frame, picker),
     }
 }
@@ -690,7 +694,7 @@ fn file_picker_scroll_start(selected: usize, visible_rows: usize) -> usize {
     }
 }
 
-fn render_text_input_overlay(frame: &mut Frame, focus: FormFocus, value: &str) {
+fn render_text_input_overlay(frame: &mut Frame, focus: FormFocus, value: &str, cursor: usize) {
     let area = centered_rect(56, 22, frame.area());
     frame.render_widget(Clear, area);
 
@@ -702,18 +706,46 @@ fn render_text_input_overlay(frame: &mut Frame, focus: FormFocus, value: &str) {
     } else {
         value.to_string()
     };
-    let lines = vec![
-        Line::from(format!("{}:", focus.label())),
-        Line::from(""),
-        Line::from(value),
-        Line::from(""),
-        Line::from("Enter: save | Esc: cancel"),
-    ];
 
-    let paragraph = Paragraph::new(lines)
-        .block(Block::bordered().title(" Edit value "))
-        .wrap(Wrap { trim: false });
-    frame.render_widget(paragraph, area);
+    let block = Block::bordered().title(format!(" Edit {} ", focus.label()));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let [mode_area, input_area, help_area] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            "INSERT",
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD),
+        ))),
+        mode_area,
+    );
+    frame.render_widget(
+        Paragraph::new(value.clone()).wrap(Wrap { trim: false }),
+        input_area,
+    );
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            "Left/Right: move cursor | Home/End: edges | Enter: save | Esc: cancel",
+            Style::default().fg(Color::Yellow),
+        ))),
+        help_area,
+    );
+
+    let cursor_offset = cursor
+        .min(value.chars().count())
+        .min(input_area.width as usize) as u16;
+    frame.set_cursor_position(Position {
+        x: input_area.x.saturating_add(cursor_offset),
+        y: input_area.y,
+    });
 }
 
 fn field_line(label: impl Into<String>, value: impl Into<String>, focused: bool) -> Line<'static> {

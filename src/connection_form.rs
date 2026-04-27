@@ -78,6 +78,7 @@ pub enum FormOverlay {
     TextInput {
         focus: FormFocus,
         value: String,
+        cursor: usize,
     },
     FilePicker {
         focus: FormFocus,
@@ -303,22 +304,75 @@ impl NewConnectionForm {
         match overlay {
             FormOverlay::DbKindDropdown => self.handle_dropdown_key(key),
             FormOverlay::SshAuthDropdown => self.handle_ssh_auth_dropdown_key(key),
-            FormOverlay::TextInput { focus, mut value } => {
+            FormOverlay::TextInput {
+                focus,
+                mut value,
+                mut cursor,
+            } => {
                 match key.code {
                     KeyCode::Esc => {}
                     KeyCode::Enter => self.set_field_value(focus, value),
+                    KeyCode::Left => {
+                        cursor = cursor.saturating_sub(1);
+                        self.overlay = Some(FormOverlay::TextInput {
+                            focus,
+                            value,
+                            cursor,
+                        });
+                    }
+                    KeyCode::Right => {
+                        cursor = (cursor + 1).min(value.chars().count());
+                        self.overlay = Some(FormOverlay::TextInput {
+                            focus,
+                            value,
+                            cursor,
+                        });
+                    }
+                    KeyCode::Home => {
+                        self.overlay = Some(FormOverlay::TextInput {
+                            focus,
+                            value,
+                            cursor: 0,
+                        });
+                    }
+                    KeyCode::End => {
+                        cursor = value.chars().count();
+                        self.overlay = Some(FormOverlay::TextInput {
+                            focus,
+                            value,
+                            cursor,
+                        });
+                    }
                     KeyCode::Backspace => {
-                        value.pop();
-                        self.overlay = Some(FormOverlay::TextInput { focus, value });
+                        if cursor > 0 {
+                            remove_char_at(&mut value, cursor - 1);
+                            cursor -= 1;
+                        }
+                        self.overlay = Some(FormOverlay::TextInput {
+                            focus,
+                            value,
+                            cursor,
+                        });
                     }
                     KeyCode::Char(char)
                         if !key.modifiers.contains(KeyModifiers::CONTROL)
                             && !key.modifiers.contains(KeyModifiers::ALT) =>
                     {
-                        value.push(char);
-                        self.overlay = Some(FormOverlay::TextInput { focus, value });
+                        insert_char_at(&mut value, cursor, char);
+                        cursor += 1;
+                        self.overlay = Some(FormOverlay::TextInput {
+                            focus,
+                            value,
+                            cursor,
+                        });
                     }
-                    _ => self.overlay = Some(FormOverlay::TextInput { focus, value }),
+                    _ => {
+                        self.overlay = Some(FormOverlay::TextInput {
+                            focus,
+                            value,
+                            cursor,
+                        })
+                    }
                 }
 
                 FormAction::None
@@ -400,9 +454,12 @@ impl NewConnectionForm {
             FormFocus::TestButton => FormAction::Test,
             FormFocus::SaveButton => FormAction::Save,
             focus if focus.is_text_input() => {
+                let value = self.field_value(focus).to_string();
+                let cursor = value.chars().count();
                 self.overlay = Some(FormOverlay::TextInput {
                     focus,
-                    value: self.field_value(focus).to_string(),
+                    value,
+                    cursor,
                 });
                 FormAction::None
             }
@@ -686,4 +743,23 @@ fn empty_to_none(value: &str) -> Option<String> {
     } else {
         Some(value.to_string())
     }
+}
+
+fn byte_index_at_char(value: &str, char_index: usize) -> usize {
+    value
+        .char_indices()
+        .nth(char_index)
+        .map(|(byte_index, _)| byte_index)
+        .unwrap_or(value.len())
+}
+
+fn insert_char_at(value: &mut String, char_index: usize, char: char) {
+    let byte_index = byte_index_at_char(value, char_index);
+    value.insert(byte_index, char);
+}
+
+fn remove_char_at(value: &mut String, char_index: usize) {
+    let start = byte_index_at_char(value, char_index);
+    let end = byte_index_at_char(value, char_index + 1);
+    value.replace_range(start..end, "");
 }
