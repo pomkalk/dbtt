@@ -16,6 +16,7 @@ use crate::{
     connections::Connection,
     database_view::{
         DatabaseFocus, DatabaseRow, DatabaseViewState, DatabaseVisibilityForm, LeftTab,
+        WorkspaceTab,
     },
     db::DatabaseEntityKind,
     file_picker::FilePickerState,
@@ -144,20 +145,35 @@ fn render_database_left(frame: &mut Frame, state: &DatabaseViewState, area: Rect
 }
 
 fn render_database_right(frame: &mut Frame, state: &DatabaseViewState, area: Rect) {
-    let title = if state.focus == DatabaseFocus::Right {
-        " Workspace * "
+    let right_focused = matches!(
+        state.focus,
+        DatabaseFocus::WorkspaceTabs | DatabaseFocus::WorkspaceBody
+    );
+    let title_text = state
+        .selected_entity
+        .as_ref()
+        .map(|entity| format!(" {}.{} ", entity.database, entity.name))
+        .unwrap_or_else(|| " Table workspace ".to_string());
+    let title = if right_focused {
+        format!("{}* ", title_text.trim_end())
     } else {
-        " Workspace "
+        title_text
     };
-    let paragraph = Paragraph::new("Main workspace will be implemented later.")
-        .block(
-            Block::bordered()
-                .title(title)
-                .border_style(focus_border_style(state.focus == DatabaseFocus::Right)),
-        )
-        .alignment(Alignment::Center)
-        .wrap(Wrap { trim: true });
-    frame.render_widget(paragraph, area);
+    let block = Block::bordered()
+        .title(title.as_str())
+        .border_style(focus_border_style(right_focused));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let [tabs_area, body_area] =
+        Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(inner);
+    render_workspace_tabs(
+        frame,
+        state.workspace_tab,
+        state.focus == DatabaseFocus::WorkspaceTabs,
+        tabs_area,
+    );
+    render_workspace_body(frame, state, body_area);
 }
 
 fn render_database_tabs(frame: &mut Frame, active_tab: LeftTab, area: Rect) {
@@ -169,6 +185,70 @@ fn render_database_tabs(frame: &mut Frame, active_tab: LeftTab, area: Rect) {
         Span::styled(" export [3] ", tab_style(active_tab == LeftTab::Export)),
     ]);
     frame.render_widget(Paragraph::new(line), area);
+}
+
+fn render_workspace_tabs(frame: &mut Frame, active_tab: WorkspaceTab, focused: bool, area: Rect) {
+    let active_style = if focused {
+        Style::default()
+            .fg(Color::White)
+            .bg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        tab_style(true)
+    };
+    let line = Line::from(vec![
+        Span::styled(
+            " Data [1] ",
+            if active_tab == WorkspaceTab::Data {
+                active_style
+            } else {
+                tab_style(false)
+            },
+        ),
+        Span::raw(" "),
+        Span::styled(
+            " Table properties [2] ",
+            if active_tab == WorkspaceTab::TableProperties {
+                active_style
+            } else {
+                tab_style(false)
+            },
+        ),
+    ]);
+    frame.render_widget(Paragraph::new(line), area);
+}
+
+fn render_workspace_body(frame: &mut Frame, state: &DatabaseViewState, area: Rect) {
+    let title = state
+        .selected_entity
+        .as_ref()
+        .map(|entity| format!("{}.{}", entity.database, entity.name))
+        .unwrap_or_else(|| "No table selected".to_string());
+    let text = vec![
+        Line::from(Span::styled(
+            title,
+            Style::default().add_modifier(Modifier::BOLD),
+        )),
+        Line::from(""),
+        Line::from("Not implemented"),
+        Line::from(""),
+        Line::from("Tab: switch workspace view | Shift+Tab: focus navigation"),
+    ];
+    let paragraph = Paragraph::new(text)
+        .block(
+            Block::bordered()
+                .title(if state.focus == DatabaseFocus::WorkspaceBody {
+                    " Active view * "
+                } else {
+                    " Active view "
+                })
+                .border_style(focus_border_style(
+                    state.focus == DatabaseFocus::WorkspaceBody,
+                )),
+        )
+        .alignment(Alignment::Center)
+        .wrap(Wrap { trim: true });
+    frame.render_widget(paragraph, area);
 }
 
 fn render_database_tree(frame: &mut Frame, state: &DatabaseViewState, area: Rect) {
@@ -328,7 +408,7 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
             "j/k: select | c/Enter: connect | n: new | e: edit | i: info | I: notifications | t: test | d: delete | h: help | q/Q: quit"
         }
         View::Database(_) => {
-            "Tab/Shift+Tab: focus | j/k: move | Enter: open | v: visible DBs | 1/2/3: tabs | q: connections | Q: quit"
+            "Ctrl+O: table list | Tab: next view | Shift+Tab: previous view | 1/2: workspace tabs | j/k: move | Enter: open/select | v: visible DBs | q: connections | Q: quit"
         }
     };
 

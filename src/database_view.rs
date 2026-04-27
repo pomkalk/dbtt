@@ -5,6 +5,8 @@ pub struct DatabaseViewState {
     pub connection: Connection,
     pub focus: DatabaseFocus,
     pub left_tab: LeftTab,
+    pub workspace_tab: WorkspaceTab,
+    pub selected_entity: Option<SelectedEntity>,
     pub databases: Vec<DatabaseNode>,
     pub selected_row: usize,
 }
@@ -12,7 +14,8 @@ pub struct DatabaseViewState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DatabaseFocus {
     Left,
-    Right,
+    WorkspaceTabs,
+    WorkspaceBody,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +23,19 @@ pub enum LeftTab {
     Db,
     Queries,
     Export,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceTab {
+    Data,
+    TableProperties,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedEntity {
+    pub database: String,
+    pub name: String,
+    pub kind: crate::db::DatabaseEntityKind,
 }
 
 #[derive(Debug, Clone)]
@@ -59,6 +75,8 @@ impl DatabaseViewState {
             connection,
             focus: DatabaseFocus::Left,
             left_tab: LeftTab::Db,
+            workspace_tab: WorkspaceTab::Data,
+            selected_entity: None,
             databases: databases
                 .into_iter()
                 .map(|name| DatabaseNode {

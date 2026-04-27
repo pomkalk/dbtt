@@ -7,7 +7,10 @@ use crate::{
     bindings::{self, Action},
     connection_form::{FormAction, NewConnectionForm},
     connections::{Connection, save_connections},
-    database_view::{DatabaseFocus, DatabaseViewState, DatabaseVisibilityForm, LeftTab},
+    database_view::{
+        DatabaseFocus, DatabaseViewState, DatabaseVisibilityForm, LeftTab, SelectedEntity,
+        WorkspaceTab,
+    },
     db::{list_databases, list_entities, test_connection},
     notifications::Notifications,
     settings::{ProjectSettings, save_settings},
@@ -133,29 +136,54 @@ impl App {
                 self.view = View::Database(state);
             }
             KeyCode::Char('Q') => self.should_quit = true,
+            KeyCode::Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                state.focus = DatabaseFocus::Left;
+                state.left_tab = LeftTab::Db;
+                self.view = View::Database(state);
+            }
             KeyCode::Tab => {
                 state.focus = match state.focus {
-                    DatabaseFocus::Left => DatabaseFocus::Right,
-                    DatabaseFocus::Right => DatabaseFocus::Left,
+                    DatabaseFocus::Left => DatabaseFocus::WorkspaceTabs,
+                    DatabaseFocus::WorkspaceTabs => DatabaseFocus::WorkspaceBody,
+                    DatabaseFocus::WorkspaceBody => DatabaseFocus::Left,
                 };
                 self.view = View::Database(state);
             }
             KeyCode::BackTab => {
                 state.focus = match state.focus {
-                    DatabaseFocus::Left => DatabaseFocus::Right,
-                    DatabaseFocus::Right => DatabaseFocus::Left,
+                    DatabaseFocus::Left => DatabaseFocus::WorkspaceBody,
+                    DatabaseFocus::WorkspaceTabs => DatabaseFocus::Left,
+                    DatabaseFocus::WorkspaceBody => DatabaseFocus::WorkspaceTabs,
                 };
                 self.view = View::Database(state);
             }
-            KeyCode::Char('1') => {
+            KeyCode::Char('1')
+                if matches!(
+                    state.focus,
+                    DatabaseFocus::WorkspaceTabs | DatabaseFocus::WorkspaceBody
+                ) =>
+            {
+                state.workspace_tab = WorkspaceTab::Data;
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('2')
+                if matches!(
+                    state.focus,
+                    DatabaseFocus::WorkspaceTabs | DatabaseFocus::WorkspaceBody
+                ) =>
+            {
+                state.workspace_tab = WorkspaceTab::TableProperties;
+                self.view = View::Database(state);
+            }
+            KeyCode::Char('1') if state.focus == DatabaseFocus::Left => {
                 state.left_tab = LeftTab::Db;
                 self.view = View::Database(state);
             }
-            KeyCode::Char('2') => {
+            KeyCode::Char('2') if state.focus == DatabaseFocus::Left => {
                 state.left_tab = LeftTab::Queries;
                 self.view = View::Database(state);
             }
-            KeyCode::Char('3') => {
+            KeyCode::Char('3') if state.focus == DatabaseFocus::Left => {
                 state.left_tab = LeftTab::Export;
                 self.view = View::Database(state);
             }
@@ -613,8 +641,21 @@ impl App {
             crate::database_view::DatabaseRow::Database(index)
             | crate::database_view::DatabaseRow::TablesGroup(index)
             | crate::database_view::DatabaseRow::ViewsGroup(index) => index,
-            crate::database_view::DatabaseRow::Table(_, _)
-            | crate::database_view::DatabaseRow::View(_, _) => {
+            crate::database_view::DatabaseRow::Table(database_index, entity_index)
+            | crate::database_view::DatabaseRow::View(database_index, entity_index) => {
+                if let Some(entity) = state.databases.get(database_index).and_then(|database| {
+                    database.entities.as_ref().and_then(|entities| {
+                        entities.get(entity_index).map(|entity| (database, entity))
+                    })
+                }) {
+                    state.selected_entity = Some(SelectedEntity {
+                        database: entity.0.name.clone(),
+                        name: entity.1.name.clone(),
+                        kind: entity.1.kind,
+                    });
+                    state.workspace_tab = WorkspaceTab::Data;
+                    state.focus = DatabaseFocus::WorkspaceTabs;
+                }
                 self.view = View::Database(state);
                 return;
             }
