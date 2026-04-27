@@ -44,9 +44,18 @@ async fn with_timeout<T>(
 }
 
 fn short_error(error: String) -> String {
-    error
+    let message = error
         .lines()
         .next()
         .unwrap_or("connection failed")
-        .to_string()
+        .trim()
+        .trim_end_matches(':')
+        .trim()
+        .to_string();
+
+    if message.is_empty() {
+        "connection failed".to_string()
+    } else {
+        message
+    }
 }

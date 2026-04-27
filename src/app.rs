@@ -143,7 +143,7 @@ impl App {
 
     fn handle_info_modal_key(&mut self, connection: Connection, key: KeyEvent) {
         match key.code {
-            KeyCode::Esc | KeyCode::Enter => {}
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => {}
             KeyCode::Char('h') => {
                 self.modal = Some(Modal::ConnectionInfo { connection });
                 self.show_help = true;
@@ -213,7 +213,7 @@ impl App {
     ) {
         if let Some(detail_index) = details {
             match key.code {
-                KeyCode::Esc | KeyCode::Enter => {
+                KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => {
                     self.modal = Some(Modal::NotificationsHistory {
                         selected,
                         details: None,
@@ -234,7 +234,7 @@ impl App {
 
         let len = self.notifications.history().len();
         match key.code {
-            KeyCode::Esc => self.modal = previous.map(|modal| *modal),
+            KeyCode::Esc | KeyCode::Char('q') => self.modal = previous.map(|modal| *modal),
             KeyCode::Enter if len > 0 => {
                 self.modal = Some(Modal::NotificationsHistory {
                     selected,
@@ -244,14 +244,14 @@ impl App {
             }
             KeyCode::Char('j') | KeyCode::Down if len > 0 => {
                 self.modal = Some(Modal::NotificationsHistory {
-                    selected: (selected + 1) % len,
+                    selected: if selected == 0 { len - 1 } else { selected - 1 },
                     details: None,
                     previous,
                 });
             }
             KeyCode::Char('k') | KeyCode::Up if len > 0 => {
                 self.modal = Some(Modal::NotificationsHistory {
-                    selected: if selected == 0 { len - 1 } else { selected - 1 },
+                    selected: (selected + 1) % len,
                     details: None,
                     previous,
                 });
@@ -327,7 +327,9 @@ impl App {
 
     fn handle_help_key(&mut self, key: KeyEvent) {
         match key.code {
-            KeyCode::Char('h') | KeyCode::Esc | KeyCode::Enter => self.show_help = false,
+            KeyCode::Char('h') | KeyCode::Char('q') | KeyCode::Esc | KeyCode::Enter => {
+                self.show_help = false
+            }
             KeyCode::Char('Q') => self.should_quit = true,
             _ => {}
         }
@@ -496,11 +498,8 @@ impl App {
     }
 
     fn is_notifications_history_key(&self, key: KeyEvent) -> bool {
-        if key.code == KeyCode::Char('i') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            return true;
-        }
-
-        // Many terminals encode Ctrl+I as Tab. Keep plain Tab available for forms.
-        key.code == KeyCode::Tab && self.modal.is_none() && !self.show_help
+        key.code == KeyCode::Char('I')
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT)
     }
 }

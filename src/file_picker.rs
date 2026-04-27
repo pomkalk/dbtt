@@ -41,7 +41,7 @@ impl FilePickerState {
 
     pub fn handle_key(&mut self, key: KeyEvent) -> FilePickerAction {
         match key.code {
-            KeyCode::Esc => FilePickerAction::Cancel,
+            KeyCode::Esc | KeyCode::Char('q') => FilePickerAction::Cancel,
             KeyCode::Char('j') | KeyCode::Down => {
                 self.select_next();
                 FilePickerAction::None

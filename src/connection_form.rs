@@ -196,7 +196,7 @@ impl NewConnectionForm {
         }
 
         match key.code {
-            KeyCode::Esc => FormAction::Cancel,
+            KeyCode::Esc | KeyCode::Char('q') => FormAction::Cancel,
             KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => FormAction::Save,
             KeyCode::Char('t') if key.modifiers.contains(KeyModifiers::CONTROL) => FormAction::Test,
             KeyCode::Tab => {
@@ -341,7 +341,7 @@ impl NewConnectionForm {
 
     fn handle_dropdown_key(&mut self, key: KeyEvent) -> FormAction {
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc | KeyCode::Char('q') => {}
             KeyCode::Enter => self.port = self.db_kind.default_port().to_string(),
             KeyCode::Char('j') | KeyCode::Char('l') | KeyCode::Down | KeyCode::Right => {
                 self.select_next_db_kind();
@@ -359,7 +359,7 @@ impl NewConnectionForm {
 
     fn handle_ssh_auth_dropdown_key(&mut self, key: KeyEvent) -> FormAction {
         match key.code {
-            KeyCode::Esc => {}
+            KeyCode::Esc | KeyCode::Char('q') => {}
             KeyCode::Enter => {}
             KeyCode::Char('j') | KeyCode::Char('l') | KeyCode::Down | KeyCode::Right => {
                 self.select_next_ssh_auth_kind();

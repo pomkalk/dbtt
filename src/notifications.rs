@@ -1,9 +1,13 @@
+use std::time::{Duration, Instant};
+
 pub const MAX_NOTIFICATIONS: usize = 5;
+pub const DEFAULT_NOTIFICATION_TTL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 pub struct Notification {
     pub message: String,
     pub kind: NotificationKind,
+    created_at: Instant,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +30,7 @@ impl Notifications {
         self.history.push(Notification {
             message: message.into(),
             kind: NotificationKind::Info,
+            created_at: Instant::now(),
         });
     }
 
@@ -33,12 +38,20 @@ impl Notifications {
         self.history.push(Notification {
             message: message.into(),
             kind: NotificationKind::Error,
+            created_at: Instant::now(),
         });
     }
 
-    pub fn items(&self) -> &[Notification] {
-        let start = self.history.len().saturating_sub(MAX_NOTIFICATIONS);
-        &self.history[start..]
+    pub fn items(&self) -> Vec<&Notification> {
+        let now = Instant::now();
+        self.history
+            .iter()
+            .filter(|notification| {
+                now.duration_since(notification.created_at) <= DEFAULT_NOTIFICATION_TTL
+            })
+            .rev()
+            .take(MAX_NOTIFICATIONS)
+            .collect()
     }
 
     pub fn history(&self) -> &[Notification] {
@@ -46,6 +59,6 @@ impl Notifications {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.history.is_empty()
+        self.items().is_empty()
     }
 }

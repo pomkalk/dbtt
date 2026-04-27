@@ -19,7 +19,7 @@ pub fn render(frame: &mut Frame, notifications: &Notifications) {
         return;
     }
 
-    for (index, notification) in notifications.items().iter().rev().enumerate() {
+    for (index, notification) in notifications.items().iter().enumerate() {
         let area = notification_area(frame.area(), index as u16);
         frame.render_widget(Clear, area);
         let (label, color) = notification_label(notification.kind);

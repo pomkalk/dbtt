@@ -126,9 +126,9 @@ fn render_database(frame: &mut Frame, app: &App, area: Rect, connection_name: &s
 fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
     let bindings = match app.view {
         View::Connections => {
-            "j/k: select | c/Enter: connect | n: new | e: edit | i: info | t: test | d: delete | h: help | Ctrl+I: notifications | q/Q: quit"
+            "j/k: select | c/Enter: connect | n: new | e: edit | i: info | I: notifications | t: test | d: delete | h: help | q/Q: quit"
         }
-        View::Database { .. } => "Esc/q: connections | h: help | Ctrl+I: notifications | Q: quit",
+        View::Database { .. } => "Esc/q: connections | h: help | I: notifications | Q: quit",
     };
 
     let footer = Paragraph::new(Line::from(Span::styled(
@@ -150,7 +150,7 @@ fn render_modal(frame: &mut Frame, app: &App, modal: &Modal) {
                 Line::from(""),
                 Line::from("This action is a placeholder for now."),
                 Line::from(""),
-                Line::from("y/Enter: confirm | n/Esc: cancel"),
+                Line::from("y/Enter: confirm | n/Esc/q: cancel"),
             ];
             let paragraph = Paragraph::new(text)
                 .block(Block::bordered().title(" Confirm delete "))
@@ -234,7 +234,7 @@ fn render_connection_info_modal(frame: &mut Frame, connection: &Connection) {
     ];
 
     lines.push(Line::from(""));
-    lines.push(Line::from("Esc/Enter: close | h: help"));
+    lines.push(Line::from("Esc/q/Enter: close | h: help"));
 
     let paragraph = Paragraph::new(lines)
         .block(Block::bordered().title(" Connection info "))
@@ -292,7 +292,7 @@ fn render_notifications_history_modal(
     }
 
     lines.push(Line::from(""));
-    lines.push(Line::from("j/k: move | Enter: details | Esc: close"));
+    lines.push(Line::from("j/k: move | Enter: details | Esc/q: close"));
 
     let paragraph = Paragraph::new(lines)
         .block(Block::bordered().title(" Notifications "))
@@ -318,7 +318,7 @@ fn render_notification_details_modal(frame: &mut Frame, app: &App, index: usize)
     let paragraph = Paragraph::new(vec![
         Line::from(message),
         Line::from(""),
-        Line::from("Esc/Enter: back"),
+        Line::from("Esc/q/Enter: back"),
     ])
     .block(Block::bordered().title(title))
     .wrap(Wrap { trim: true });
@@ -514,7 +514,7 @@ fn render_form_buttons(frame: &mut Frame, form: &NewConnectionForm, area: Rect) 
 
 fn render_form_hint(frame: &mut Frame, form: &NewConnectionForm, area: Rect) {
     let hint = format!(
-        "h/l: tabs | j/k or Tab/Shift+Tab: fields | 1/2: tabs | Enter: edit/select | Esc: cancel | focus: {}",
+        "h/l: tabs | j/k or Tab/Shift+Tab: fields | 1/2: tabs | Enter: edit/select | Esc/q: cancel | focus: {}",
         form.focused_label()
     );
     frame.render_widget(
@@ -647,7 +647,7 @@ fn render_file_picker(frame: &mut Frame, picker: &FilePickerState) {
 
     lines.push(Line::from(""));
     lines.push(Line::from(
-        "j/k: move | h: parent | l/Enter: open or select file | Esc: cancel",
+        "j/k: move | h: parent | l/Enter: open or select file | Esc/q: cancel",
     ));
 
     let paragraph = Paragraph::new(lines)
@@ -845,7 +845,7 @@ fn render_help(frame: &mut Frame, app: &App) {
     }
 
     lines.push(Line::from(""));
-    lines.push(Line::from("Press h, Enter, or Esc to close this help."));
+    lines.push(Line::from("Press h, q, Enter, or Esc to close this help."));
 
     let paragraph = Paragraph::new(lines)
         .block(Block::bordered().title(" Help "))

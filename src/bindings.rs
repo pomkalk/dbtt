@@ -61,7 +61,7 @@ pub const CONNECTIONS_BINDINGS: &[Binding] = &[
         description: "quit",
     },
     Binding {
-        keys: "Ctrl+I",
+        keys: "I",
         description: "notification history",
     },
 ];
@@ -80,7 +80,7 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "quit",
     },
     Binding {
-        keys: "Ctrl+I",
+        keys: "I",
         description: "notification history",
     },
 ];
@@ -91,7 +91,7 @@ pub const MODAL_BINDINGS: &[Binding] = &[
         description: "confirm",
     },
     Binding {
-        keys: "n/Esc",
+        keys: "n/Esc/q",
         description: "cancel",
     },
 ];
@@ -134,7 +134,7 @@ pub const NEW_CONNECTION_BINDINGS: &[Binding] = &[
         description: "test connection",
     },
     Binding {
-        keys: "Ctrl+I",
+        keys: "I",
         description: "notification history",
     },
     Binding {
@@ -142,7 +142,7 @@ pub const NEW_CONNECTION_BINDINGS: &[Binding] = &[
         description: "also navigate dropdowns and file picker",
     },
     Binding {
-        keys: "Esc",
+        keys: "Esc/q",
         description: "cancel",
     },
 ];
@@ -168,7 +168,7 @@ pub fn action_for_key(key: KeyEvent) -> Action {
 pub fn modal_action_for_key(key: KeyEvent) -> Action {
     match key.code {
         KeyCode::Char('y') | KeyCode::Enter => Action::Confirm,
-        KeyCode::Char('n') | KeyCode::Esc => Action::Cancel,
+        KeyCode::Char('n') | KeyCode::Char('q') | KeyCode::Esc => Action::Cancel,
         KeyCode::Char('h') => Action::ToggleHelp,
         KeyCode::Char('Q') => Action::Quit,
         _ => Action::None,
