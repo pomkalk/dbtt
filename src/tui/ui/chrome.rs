@@ -18,7 +18,7 @@ pub(super) fn render_footer(frame: &mut Frame, app: &App, area: ratatui::layout:
             "j/k: select | c/Enter: connect | R: refresh | n: new | e: edit | i: info | I: notifications | t: test | d: delete | ?: help | q/Q: quit"
         }
         View::Database(_) => {
-            "R: refresh | i/Enter: inspect | e: edit | A: new row | D: duplicate row | Ctrl+d: delete row | u/U: undo | Ctrl+A: pending | v/V: columns | n/p: pages | Ctrl+u: half up | M: limit | c: count | Ctrl+O: table list | q: connections"
+            "R: refresh | i/Enter: inspect | e: edit | A: new row | D: duplicate row | */%: filter | Ctrl+d: delete row | u/U: undo | Ctrl+A: pending | v/V: columns | n/p: pages | Ctrl+u: half up | M: limit | c: count | Ctrl+O: table list | q: connections"
         }
     };
 

@@ -457,6 +457,18 @@ impl App {
             {
                 self.reset_table_query(state).await;
             }
+            KeyCode::Char('*')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.open_cell_filter_modal(state, false);
+            }
+            KeyCode::Char('%')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.open_cell_filter_modal(state, true);
+            }
             KeyCode::Char('1')
                 if matches!(
                     state.focus,
@@ -2389,6 +2401,35 @@ impl App {
         self.modal = Some(Modal::TableQuery(form));
     }
 
+    fn open_cell_filter_modal(&mut self, state: DatabaseViewState, include_cell_value: bool) {
+        let Some(data) = &state.selected_table_data else {
+            self.notify_error("no table data loaded");
+            self.view = View::Database(state);
+            return;
+        };
+        let Some(column_name) = data.columns.get(state.selected_data_column).cloned() else {
+            self.notify_error("no cell selected");
+            self.view = View::Database(state);
+            return;
+        };
+
+        let filter = if include_cell_value {
+            selected_cell_filter(&state, data, &column_name)
+        } else {
+            format!("{column_name} = ''")
+        };
+        let filter_cursor = if filter.ends_with('\'') {
+            filter.len().saturating_sub(1)
+        } else {
+            filter.len()
+        };
+        let mut form = TableQueryForm::new(filter, state.table_sort.clone(), data.columns.clone());
+        form.filter_cursor = filter_cursor;
+
+        self.view = View::Database(state);
+        self.modal = Some(Modal::TableQuery(form));
+    }
+
     async fn reset_table_query(&mut self, mut state: DatabaseViewState) {
         state.table_filter.clear();
         state.table_sort.clear();
@@ -2697,6 +2738,39 @@ fn apply_pending_table_changes(state: &mut DatabaseViewState, changes: &[Pending
             PendingTableChange::Insert(insert) => Some(insert.clone()),
         })
         .collect();
+}
+
+fn selected_cell_filter(state: &DatabaseViewState, data: &TableData, column_name: &str) -> String {
+    let row_index = data.offset + state.selected_data_row;
+    let value = state
+        .pending_edits
+        .iter()
+        .find(|edit| {
+            state.selected_entity.as_ref().is_some_and(|entity| {
+                edit.database == entity.database
+                    && edit.entity == entity.name
+                    && edit.row_index == row_index
+                    && edit.column_index == state.selected_data_column
+            })
+        })
+        .map(|edit| {
+            edit.new_value
+                .clone()
+                .unwrap_or_else(|| "[NULL]".to_string())
+        })
+        .or_else(|| {
+            data.rows
+                .get(state.selected_data_row)
+                .and_then(|row| row.get(state.selected_data_column))
+                .cloned()
+        })
+        .unwrap_or_default();
+
+    if value == "[NULL]" {
+        format!("{column_name} IS NULL")
+    } else {
+        format!("{column_name} = {}", sql_literal(&value))
+    }
 }
 
 fn build_update_sql(

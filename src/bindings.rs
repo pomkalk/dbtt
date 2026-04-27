@@ -149,6 +149,10 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "configure/reset filter and sort",
     },
     Binding {
+        keys: "*/%",
+        description: "filter by selected column/cell value",
+    },
+    Binding {
         keys: "l/Enter",
         description: "open or select database node",
     },
