@@ -212,6 +212,8 @@ impl DatabaseDriver for PostgresDriver {
         columns: &'a [TableColumn],
         limit: usize,
         offset: usize,
+        filter: &'a str,
+        sort: &'a str,
     ) -> super::MetadataFuture<'a, TableData> {
         Box::pin(async move {
             if columns.is_empty() {
@@ -232,10 +234,11 @@ impl DatabaseDriver for PostgresDriver {
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            let sql = format!(
-                "SELECT {select_columns} FROM {} LIMIT {limit} OFFSET {offset}",
+            let mut sql = format!(
+                "SELECT {select_columns} FROM {}",
                 quote_identifier(&entity.name)
             );
+            append_filter_sort_limit(&mut sql, filter, sort, limit, offset);
             let rows = sqlx::query(&sql)
                 .fetch_all(&mut connection)
                 .await
@@ -271,13 +274,15 @@ impl DatabaseDriver for PostgresDriver {
         connection: &'a Connection,
         database: &'a str,
         entity: &'a DatabaseEntity,
+        filter: &'a str,
     ) -> super::MetadataFuture<'a, usize> {
         Box::pin(async move {
             let mut connection = connect(connection, Some(database)).await?;
-            let sql = format!(
+            let mut sql = format!(
                 "SELECT COUNT(*)::bigint FROM {}",
                 quote_identifier(&entity.name)
             );
+            append_filter(&mut sql, filter);
             let count = sqlx::query_as::<_, (i64,)>(&sql)
                 .fetch_one(&mut connection)
                 .await
@@ -295,6 +300,34 @@ impl DatabaseDriver for PostgresDriver {
 
 fn quote_identifier(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
+}
+
+fn append_filter_sort_limit(
+    sql: &mut String,
+    filter: &str,
+    sort: &str,
+    limit: usize,
+    offset: usize,
+) {
+    append_filter(sql, filter);
+    let sort = clean_sql_fragment(sort);
+    if !sort.is_empty() {
+        sql.push_str(" ORDER BY ");
+        sql.push_str(&sort);
+    }
+    sql.push_str(&format!(" LIMIT {limit} OFFSET {offset}"));
+}
+
+fn append_filter(sql: &mut String, filter: &str) {
+    let filter = clean_sql_fragment(filter);
+    if !filter.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&filter);
+    }
+}
+
+fn clean_sql_fragment(fragment: &str) -> String {
+    fragment.trim().trim_end_matches(';').trim().to_string()
 }
 
 async fn connect(connection: &Connection, database: Option<&str>) -> Result<PgConnection, String> {

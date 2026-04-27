@@ -25,6 +25,8 @@ pub struct DatabaseViewState {
     pub column_order: Vec<String>,
     pub hidden_columns: Vec<String>,
     pub table_columns_changed: bool,
+    pub table_filter: String,
+    pub table_sort: String,
     pub databases: Vec<DatabaseNode>,
     pub selected_row: usize,
 }
@@ -98,6 +100,22 @@ pub struct TableColumnChoice {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableQueryFocus {
+    Filter,
+    Sort,
+}
+
+#[derive(Debug, Clone)]
+pub struct TableQueryForm {
+    pub filter: String,
+    pub sort: String,
+    pub filter_cursor: usize,
+    pub sort_cursor: usize,
+    pub focus: TableQueryFocus,
+    pub columns: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DatabaseRow {
     Database(usize),
     TablesGroup(usize),
@@ -128,6 +146,8 @@ impl DatabaseViewState {
             column_order: Vec::new(),
             hidden_columns: Vec::new(),
             table_columns_changed: false,
+            table_filter: String::new(),
+            table_sort: String::new(),
             databases: databases
                 .into_iter()
                 .map(|name| DatabaseNode {
@@ -584,6 +604,19 @@ impl TableColumnsForm {
             .filter(|column| !column.visible)
             .map(|column| column.name.clone())
             .collect()
+    }
+}
+
+impl TableQueryForm {
+    pub fn new(filter: String, sort: String, columns: Vec<String>) -> Self {
+        Self {
+            filter_cursor: filter.len(),
+            sort_cursor: sort.len(),
+            filter,
+            sort,
+            focus: TableQueryFocus::Filter,
+            columns,
+        }
     }
 }
 

@@ -9,7 +9,8 @@ use crate::{
     connections::{Connection, save_connections},
     database_view::{
         DatabaseFocus, DatabaseRow, DatabaseViewState, DatabaseVisibilityForm, LeftTab,
-        SelectedEntity, TableColumnsForm, TablePropertiesTab, WorkspaceTab,
+        SelectedEntity, TableColumnsForm, TablePropertiesTab, TableQueryFocus, TableQueryForm,
+        WorkspaceTab,
     },
     db::{
         list_databases, list_entities, table_count, table_data, table_properties, test_connection,
@@ -53,6 +54,7 @@ pub enum Modal {
     },
     DatabaseVisibility(DatabaseVisibilityForm),
     TableColumns(TableColumnsForm),
+    TableQuery(TableQueryForm),
     TableLimitInput {
         value: String,
         cursor: usize,
@@ -326,6 +328,18 @@ impl App {
             {
                 self.reset_table_columns(state);
             }
+            KeyCode::Char('f')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.open_table_query_modal(state);
+            }
+            KeyCode::Char('F')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.reset_table_query(state).await;
+            }
             KeyCode::Char('1')
                 if matches!(
                     state.focus,
@@ -458,6 +472,7 @@ impl App {
                 self.handle_database_visibility_key(&mut form, key)
             }
             Modal::TableColumns(mut form) => self.handle_table_columns_key(&mut form, key),
+            Modal::TableQuery(mut form) => self.handle_table_query_key(&mut form, key).await,
             Modal::TableLimitInput { value, cursor } => {
                 self.handle_table_limit_input_key(value, cursor, key).await
             }
@@ -650,6 +665,45 @@ impl App {
         }
     }
 
+    async fn handle_table_query_key(&mut self, form: &mut TableQueryForm, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {}
+            KeyCode::Tab | KeyCode::BackTab => {
+                form.focus = match form.focus {
+                    TableQueryFocus::Filter => TableQueryFocus::Sort,
+                    TableQueryFocus::Sort => TableQueryFocus::Filter,
+                };
+                self.modal = Some(Modal::TableQuery(form.clone()));
+            }
+            KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                let View::Database(mut state) =
+                    std::mem::replace(&mut self.view, View::Connections)
+                else {
+                    return;
+                };
+                state.table_filter = form.filter.trim().to_string();
+                state.table_sort = form.sort.trim().to_string();
+                state.table_count = None;
+                self.persist_table_settings(&state);
+                let limit = state
+                    .selected_table_data
+                    .as_ref()
+                    .map(|data| data.limit)
+                    .unwrap_or(100);
+                self.load_selected_table_page(state, PageRequest::Limit(limit))
+                    .await;
+            }
+            KeyCode::Char('n') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                apply_table_query_completion(form);
+                self.modal = Some(Modal::TableQuery(form.clone()));
+            }
+            _ => {
+                edit_table_query_form(form, key);
+                self.modal = Some(Modal::TableQuery(form.clone()));
+            }
+        }
+    }
+
     async fn handle_table_limit_input_key(
         &mut self,
         mut value: String,
@@ -823,11 +877,11 @@ impl App {
         let View::Database(mut state) = std::mem::replace(&mut self.view, View::Connections) else {
             return;
         };
-        let Some(entity) = state.selected_entity.clone() else {
+        if state.selected_entity.is_none() {
             self.notify_error("no table selected");
             self.view = View::Database(state);
             return;
-        };
+        }
 
         state.column_order = form.column_order();
         state.hidden_columns = form.hidden_columns();
@@ -835,23 +889,7 @@ impl App {
         state.selected_data_column = first_visible_column_index(&state).unwrap_or(0);
         state.data_column_offset = 0;
 
-        let settings = if state.table_columns_changed {
-            TableSettings {
-                column_order: state.column_order.clone(),
-                hidden_columns: state.hidden_columns.clone(),
-            }
-        } else {
-            TableSettings::default()
-        };
-        self.settings.set_table_settings(
-            &state.connection.id,
-            &entity.database,
-            &entity.name,
-            settings,
-        );
-        if let Err(error) = save_settings(&self.project_path, &self.settings) {
-            self.notify_error(format!("failed to save table columns: {error}"));
-        }
+        self.persist_table_settings(&state);
         self.view = View::Database(state);
     }
 
@@ -1134,9 +1172,47 @@ impl App {
             .into_iter()
             .filter(|column| data.columns.iter().any(|known| known == column))
             .collect();
+        state.table_filter = settings.filter;
+        state.table_sort = settings.sort;
         state.table_columns_changed = table_columns_changed(state);
         state.selected_data_column = first_visible_column_index(state).unwrap_or(0);
         state.data_column_offset = 0;
+    }
+
+    fn apply_saved_table_query(&self, state: &mut DatabaseViewState) {
+        let Some(entity) = &state.selected_entity else {
+            return;
+        };
+        let settings =
+            self.settings
+                .table_settings(&state.connection.id, &entity.database, &entity.name);
+        state.table_filter = settings.filter;
+        state.table_sort = settings.sort;
+    }
+
+    fn persist_table_settings(&mut self, state: &DatabaseViewState) {
+        let Some(entity) = &state.selected_entity else {
+            return;
+        };
+        let settings = if table_settings_changed(state) {
+            TableSettings {
+                column_order: state.column_order.clone(),
+                hidden_columns: state.hidden_columns.clone(),
+                filter: state.table_filter.clone(),
+                sort: state.table_sort.clone(),
+            }
+        } else {
+            TableSettings::default()
+        };
+        self.settings.set_table_settings(
+            &state.connection.id,
+            &entity.database,
+            &entity.name,
+            settings,
+        );
+        if let Err(error) = save_settings(&self.project_path, &self.settings) {
+            self.notify_error(format!("failed to save table settings: {error}"));
+        }
     }
 
     fn move_data_cursor_half_page(&self, state: &mut DatabaseViewState, down: bool) {
@@ -1198,6 +1274,8 @@ impl App {
             &properties.columns,
             limit,
             offset,
+            &state.table_filter,
+            &state.table_sort,
         )
         .await
         {
@@ -1223,7 +1301,14 @@ impl App {
             name: entity.name.clone(),
             kind: entity.kind,
         };
-        match table_count(&state.connection, &entity.database, &db_entity).await {
+        match table_count(
+            &state.connection,
+            &entity.database,
+            &db_entity,
+            &state.table_filter,
+        )
+        .await
+        {
             Ok(count) => state.table_count = Some(count),
             Err(error) => self.notify_error(format!("failed to count table rows: {error}")),
         }
@@ -1287,26 +1372,47 @@ impl App {
     }
 
     fn reset_table_columns(&mut self, mut state: DatabaseViewState) {
-        let Some(entity) = state.selected_entity.clone() else {
+        if state.selected_entity.is_none() {
             self.notify_error("no table selected");
             self.view = View::Database(state);
             return;
-        };
+        }
         state.column_order.clear();
         state.hidden_columns.clear();
         state.table_columns_changed = false;
         state.selected_data_column = first_visible_column_index(&state).unwrap_or(0);
         state.data_column_offset = 0;
-        self.settings.set_table_settings(
-            &state.connection.id,
-            &entity.database,
-            &entity.name,
-            TableSettings::default(),
-        );
-        if let Err(error) = save_settings(&self.project_path, &self.settings) {
-            self.notify_error(format!("failed to reset table columns: {error}"));
-        }
+        self.persist_table_settings(&state);
         self.view = View::Database(state);
+    }
+
+    fn open_table_query_modal(&mut self, state: DatabaseViewState) {
+        let columns = state
+            .selected_table_data
+            .as_ref()
+            .map(|data| data.columns.clone())
+            .unwrap_or_default();
+        let form = TableQueryForm::new(
+            state.table_filter.clone(),
+            state.table_sort.clone(),
+            columns,
+        );
+        self.view = View::Database(state);
+        self.modal = Some(Modal::TableQuery(form));
+    }
+
+    async fn reset_table_query(&mut self, mut state: DatabaseViewState) {
+        state.table_filter.clear();
+        state.table_sort.clear();
+        state.table_count = None;
+        self.persist_table_settings(&state);
+        let limit = state
+            .selected_table_data
+            .as_ref()
+            .map(|data| data.limit)
+            .unwrap_or(100);
+        self.load_selected_table_page(state, PageRequest::Limit(limit))
+            .await;
     }
 
     async fn open_selected_database_node(&mut self, mut state: DatabaseViewState, toggle: bool) {
@@ -1336,6 +1442,8 @@ impl App {
                         name: entity.name.clone(),
                         kind: entity.kind,
                     };
+                    state.selected_entity = Some(entity.clone());
+                    self.apply_saved_table_query(&mut state);
                     match table_properties(&state.connection, &entity.database, &properties_entity)
                         .await
                     {
@@ -1347,6 +1455,8 @@ impl App {
                                 &properties.columns,
                                 100,
                                 0,
+                                &state.table_filter,
+                                &state.table_sort,
                             )
                             .await
                             {
@@ -1539,6 +1649,10 @@ fn table_columns_changed(state: &DatabaseViewState) -> bool {
         || (!state.column_order.is_empty() && state.column_order != data.columns)
 }
 
+fn table_settings_changed(state: &DatabaseViewState) -> bool {
+    table_columns_changed(state) || !state.table_filter.is_empty() || !state.table_sort.is_empty()
+}
+
 fn first_visible_column_index(state: &DatabaseViewState) -> Option<usize> {
     let data = state.selected_table_data.as_ref()?;
     ordered_column_names(state, &data.columns)
@@ -1564,4 +1678,87 @@ fn adjacent_visible_column_index(state: &DatabaseViewState, next: bool) -> Optio
         visible.get(position.saturating_sub(1))
     }
     .copied()
+}
+
+fn edit_table_query_form(form: &mut TableQueryForm, key: KeyEvent) {
+    let (value, cursor) = match form.focus {
+        TableQueryFocus::Filter => (&mut form.filter, &mut form.filter_cursor),
+        TableQueryFocus::Sort => (&mut form.sort, &mut form.sort_cursor),
+    };
+    *cursor = (*cursor).min(value.len());
+
+    match key.code {
+        KeyCode::Left => *cursor = (*cursor).saturating_sub(1),
+        KeyCode::Right => *cursor = (*cursor + 1).min(value.len()),
+        KeyCode::Backspace => {
+            if *cursor > 0 {
+                value.remove(*cursor - 1);
+                *cursor -= 1;
+            }
+        }
+        KeyCode::Delete => {
+            if *cursor < value.len() {
+                value.remove(*cursor);
+            }
+        }
+        KeyCode::Enter if form.focus == TableQueryFocus::Filter => {
+            value.insert(*cursor, '\n');
+            *cursor += 1;
+        }
+        KeyCode::Char(char)
+            if !key.modifiers.contains(KeyModifiers::CONTROL)
+                && !key.modifiers.contains(KeyModifiers::ALT) =>
+        {
+            value.insert(*cursor, char);
+            *cursor += char.len_utf8();
+        }
+        _ => {}
+    }
+}
+
+fn apply_table_query_completion(form: &mut TableQueryForm) {
+    let Some(suggestion) = table_query_suggestions(form).first().cloned() else {
+        return;
+    };
+    let (value, cursor) = match form.focus {
+        TableQueryFocus::Filter => (&mut form.filter, &mut form.filter_cursor),
+        TableQueryFocus::Sort => (&mut form.sort, &mut form.sort_cursor),
+    };
+    let start = token_start(value, *cursor);
+    value.replace_range(start..*cursor, &suggestion);
+    *cursor = start + suggestion.len();
+}
+
+fn table_query_suggestions(form: &TableQueryForm) -> Vec<String> {
+    let (value, cursor) = match form.focus {
+        TableQueryFocus::Filter => (&form.filter, form.filter_cursor),
+        TableQueryFocus::Sort => (&form.sort, form.sort_cursor),
+    };
+    let prefix = current_token(value, cursor).to_lowercase();
+    form.columns
+        .iter()
+        .filter(|column| prefix.is_empty() || column.to_lowercase().starts_with(&prefix))
+        .take(6)
+        .cloned()
+        .collect()
+}
+
+fn current_token(value: &str, cursor: usize) -> String {
+    let cursor = cursor.min(value.len());
+    value[token_start(value, cursor)..cursor].to_string()
+}
+
+fn token_start(value: &str, cursor: usize) -> usize {
+    let mut start = cursor.min(value.len());
+    while start > 0 {
+        let Some((previous_index, previous)) = value[..start].char_indices().next_back() else {
+            break;
+        };
+        if previous.is_alphanumeric() || previous == '_' {
+            start = previous_index;
+        } else {
+            break;
+        }
+    }
+    start
 }

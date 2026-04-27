@@ -32,12 +32,15 @@ pub trait DatabaseDriver {
         columns: &'a [TableColumn],
         limit: usize,
         offset: usize,
+        filter: &'a str,
+        sort: &'a str,
     ) -> MetadataFuture<'a, TableData>;
     fn table_count<'a>(
         &'a self,
         connection: &'a Connection,
         database: &'a str,
         entity: &'a DatabaseEntity,
+        filter: &'a str,
     ) -> MetadataFuture<'a, usize>;
 }
 
@@ -162,10 +165,14 @@ pub async fn table_data(
     columns: &[TableColumn],
     limit: usize,
     offset: usize,
+    filter: &str,
+    sort: &str,
 ) -> Result<TableData, String> {
     let driver = driver_for_connection(connection)?;
     driver
-        .table_data(connection, database, entity, columns, limit, offset)
+        .table_data(
+            connection, database, entity, columns, limit, offset, filter, sort,
+        )
         .await
         .map_err(short_error)
 }
@@ -174,10 +181,11 @@ pub async fn table_count(
     connection: &Connection,
     database: &str,
     entity: &DatabaseEntity,
+    filter: &str,
 ) -> Result<usize, String> {
     let driver = driver_for_connection(connection)?;
     driver
-        .table_count(connection, database, entity)
+        .table_count(connection, database, entity, filter)
         .await
         .map_err(short_error)
 }

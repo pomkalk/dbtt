@@ -16,7 +16,7 @@ use crate::{
     connections::Connection,
     database_view::{
         DatabaseFocus, DatabaseRow, DatabaseViewState, DatabaseVisibilityForm, LeftTab,
-        TableColumnsForm, TablePropertiesTab, WorkspaceTab,
+        TableColumnsForm, TablePropertiesTab, TableQueryFocus, TableQueryForm, WorkspaceTab,
     },
     db::DatabaseEntityKind,
     file_picker::FilePickerState,
@@ -309,8 +309,20 @@ fn render_table_data(
     entity_title: &str,
     area: Rect,
 ) {
-    let [table_area, footer_area] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+    let show_query_line = !state.table_filter.is_empty();
+    let (table_area, query_area, footer_area) = if show_query_line {
+        let [table_area, query_area, footer_area] = Layout::vertical([
+            Constraint::Min(0),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ])
+        .areas(area);
+        (table_area, query_area, footer_area)
+    } else {
+        let [table_area, footer_area] =
+            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+        (table_area, Rect::default(), footer_area)
+    };
     let Some(data) = state.selected_table_data.clone() else {
         frame.render_widget(
             Paragraph::new(vec![
@@ -463,10 +475,67 @@ fn render_table_data(
     } else {
         format!("offset: {} | limit: {}", data.offset, data.limit)
     };
+    if show_query_line {
+        render_table_query_status(frame, state, query_area);
+    }
+    let [left_footer_area, right_footer_area] =
+        Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)])
+            .areas(footer_area);
+    let mut left_footer_spans = Vec::new();
+    if state.table_columns_changed {
+        let hidden_count = state.hidden_columns.len();
+        let label = if hidden_count > 0 {
+            format!("columns changed, hidden: {hidden_count}")
+        } else {
+            "columns changed".to_string()
+        };
+        left_footer_spans.push(Span::styled(
+            label,
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+    frame.render_widget(
+        Paragraph::new(Line::from(left_footer_spans)),
+        left_footer_area,
+    );
+
     frame.render_widget(
         Paragraph::new(footer).alignment(Alignment::Right),
-        footer_area,
+        right_footer_area,
     );
+}
+
+fn render_table_query_status(frame: &mut Frame, state: &DatabaseViewState, area: Rect) {
+    let mut spans = vec![
+        Span::styled(
+            "filter: ",
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            state.table_filter.replace('\n', " "),
+            Style::default().fg(Color::Green),
+        ),
+    ];
+
+    if !state.table_sort.is_empty() {
+        spans.push(Span::raw("  "));
+        spans.push(Span::styled(
+            "sort: ",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::styled(
+            state.table_sort.clone(),
+            Style::default().fg(Color::Yellow),
+        ));
+    }
+
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 fn render_table_properties(frame: &mut Frame, state: &DatabaseViewState, area: Rect) {
@@ -790,23 +859,10 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
         }
     };
 
-    let mut spans = Vec::new();
-    if matches!(
-        &app.view,
-        View::Database(state) if state.table_columns_changed
-    ) {
-        spans.push(Span::styled(
-            "columns changed | ",
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
-        ));
-    }
-    spans.push(Span::styled(
+    let footer = Paragraph::new(Line::from(Span::styled(
         format!("{bindings} | press h for help"),
         Style::default().fg(Color::Yellow),
-    ));
-    let footer = Paragraph::new(Line::from(spans));
+    )));
     frame.render_widget(footer, area);
 }
 
@@ -843,6 +899,7 @@ fn render_modal(frame: &mut Frame, app: &App, modal: &Modal) {
         }
         Modal::DatabaseVisibility(form) => render_database_visibility_modal(frame, form),
         Modal::TableColumns(form) => render_table_columns_modal(frame, form),
+        Modal::TableQuery(form) => render_table_query_modal(frame, form),
         Modal::TableLimitInput { value, cursor } => render_table_limit_modal(frame, value, *cursor),
         Modal::CellDetails {
             field_name,
@@ -959,6 +1016,88 @@ fn render_table_columns_modal(frame: &mut Frame, form: &TableColumnsForm) {
         .block(Block::bordered().title(" Table columns "))
         .wrap(Wrap { trim: true });
     frame.render_widget(paragraph, area);
+}
+
+fn render_table_query_modal(frame: &mut Frame, form: &TableQueryForm) {
+    let area = centered_rect(72, 64, frame.area());
+    frame.render_widget(Clear, area);
+    let block = Block::bordered().title(" Filter and sort ");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let [filter_area, sort_area, suggestions_area, help_area] = Layout::vertical([
+        Constraint::Percentage(48),
+        Constraint::Length(3),
+        Constraint::Length(4),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+
+    let filter_focused = form.focus == TableQueryFocus::Filter;
+    let sort_focused = form.focus == TableQueryFocus::Sort;
+    frame.render_widget(
+        Paragraph::new(form.filter.clone())
+            .block(Block::bordered().title(if filter_focused {
+                " Filter WHERE * "
+            } else {
+                " Filter WHERE "
+            }))
+            .wrap(Wrap { trim: false }),
+        filter_area,
+    );
+    frame.render_widget(
+        Paragraph::new(form.sort.clone())
+            .block(Block::bordered().title(if sort_focused {
+                " Sort ORDER BY * "
+            } else {
+                " Sort ORDER BY "
+            }))
+            .wrap(Wrap { trim: false }),
+        sort_area,
+    );
+
+    let suggestions = table_query_suggestions_for_render(form);
+    let suggestion_line = if suggestions.is_empty() {
+        Line::from("No column suggestions.")
+    } else {
+        Line::from(vec![
+            Span::styled("Columns: ", Style::default().fg(Color::DarkGray)),
+            Span::raw(suggestions.join("  ")),
+            Span::styled("  Ctrl+N: complete", Style::default().fg(Color::DarkGray)),
+        ])
+    };
+    frame.render_widget(
+        Paragraph::new(vec![
+            suggestion_line,
+            Line::from("Examples: status = 'active' AND amount > 10"),
+            Line::from("Sort: created_at DESC, id ASC"),
+        ])
+        .block(Block::bordered().title(" Autocomplete ")),
+        suggestions_area,
+    );
+
+    frame.render_widget(
+        Paragraph::new("Tab: field | Ctrl+S: apply | Enter: newline in filter | Esc/q: cancel"),
+        help_area,
+    );
+
+    let (cursor_area, cursor) = if filter_focused {
+        (filter_area, form.filter_cursor.min(form.filter.len()))
+    } else {
+        (sort_area, form.sort_cursor.min(form.sort.len()))
+    };
+    let (cursor_x, cursor_y) = text_cursor_position(
+        if filter_focused {
+            &form.filter
+        } else {
+            &form.sort
+        },
+        cursor,
+    );
+    frame.set_cursor_position(Position::new(
+        cursor_area.x + 1 + cursor_x,
+        cursor_area.y + 1 + cursor_y,
+    ));
 }
 
 fn render_table_limit_modal(frame: &mut Frame, value: &str, cursor: usize) {
@@ -2214,4 +2353,50 @@ fn starts_with_chars(chars: &[char], index: usize, needle: &str) -> bool {
     chars
         .get(index..index.saturating_add(needle.chars().count()))
         .is_some_and(|slice| slice.iter().copied().eq(needle.chars()))
+}
+
+fn table_query_suggestions_for_render(form: &TableQueryForm) -> Vec<String> {
+    let (value, cursor) = match form.focus {
+        TableQueryFocus::Filter => (&form.filter, form.filter_cursor),
+        TableQueryFocus::Sort => (&form.sort, form.sort_cursor),
+    };
+    let prefix = current_query_token(value, cursor).to_lowercase();
+    form.columns
+        .iter()
+        .filter(|column| prefix.is_empty() || column.to_lowercase().starts_with(&prefix))
+        .take(6)
+        .cloned()
+        .collect()
+}
+
+fn current_query_token(value: &str, cursor: usize) -> String {
+    let cursor = cursor.min(value.len());
+    value[query_token_start(value, cursor)..cursor].to_string()
+}
+
+fn query_token_start(value: &str, cursor: usize) -> usize {
+    let mut start = cursor.min(value.len());
+    while start > 0 {
+        let Some((previous_index, previous)) = value[..start].char_indices().next_back() else {
+            break;
+        };
+        if previous.is_alphanumeric() || previous == '_' {
+            start = previous_index;
+        } else {
+            break;
+        }
+    }
+    start
+}
+
+fn text_cursor_position(value: &str, cursor: usize) -> (u16, u16) {
+    let cursor = cursor.min(value.len());
+    let before_cursor = &value[..cursor];
+    let y = before_cursor.chars().filter(|char| *char == '\n').count() as u16;
+    let x = before_cursor
+        .rsplit('\n')
+        .next()
+        .map(|line| line.chars().count())
+        .unwrap_or(0) as u16;
+    (x, y)
 }
