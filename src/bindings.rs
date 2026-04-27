@@ -9,6 +9,7 @@ pub enum Action {
     EditConnection,
     Connect,
     ShowInfo,
+    TestConnection,
     ToggleHelp,
     Confirm,
     Cancel,
@@ -44,6 +45,10 @@ pub const CONNECTIONS_BINDINGS: &[Binding] = &[
         description: "show connection info",
     },
     Binding {
+        keys: "t",
+        description: "test selected connection",
+    },
+    Binding {
         keys: "d",
         description: "delete selected",
     },
@@ -52,8 +57,12 @@ pub const CONNECTIONS_BINDINGS: &[Binding] = &[
         description: "help",
     },
     Binding {
-        keys: "Q",
+        keys: "q/Q",
         description: "quit",
+    },
+    Binding {
+        keys: "Ctrl+I",
+        description: "notification history",
     },
 ];
 
@@ -69,6 +78,10 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
     Binding {
         keys: "Q",
         description: "quit",
+    },
+    Binding {
+        keys: "Ctrl+I",
+        description: "notification history",
     },
 ];
 
@@ -121,6 +134,10 @@ pub const NEW_CONNECTION_BINDINGS: &[Binding] = &[
         description: "test connection",
     },
     Binding {
+        keys: "Ctrl+I",
+        description: "notification history",
+    },
+    Binding {
         keys: "arrows",
         description: "also navigate dropdowns and file picker",
     },
@@ -138,11 +155,12 @@ pub fn action_for_key(key: KeyEvent) -> Action {
         KeyCode::Char('n') => Action::NewConnection,
         KeyCode::Char('e') => Action::EditConnection,
         KeyCode::Char('i') => Action::ShowInfo,
+        KeyCode::Char('t') => Action::TestConnection,
         KeyCode::Char('c') | KeyCode::Enter => Action::Connect,
         KeyCode::Char('h') => Action::ToggleHelp,
         KeyCode::Char('y') => Action::Confirm,
         KeyCode::Esc => Action::Cancel,
-        KeyCode::Char('Q') => Action::Quit,
+        KeyCode::Char('q') | KeyCode::Char('Q') => Action::Quit,
         _ => Action::None,
     }
 }

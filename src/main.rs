@@ -4,8 +4,10 @@ mod cli;
 mod connection_form;
 mod connections;
 mod constants;
+mod db;
 mod error;
 mod file_picker;
+mod notifications;
 mod project;
 mod tui;
 
@@ -22,7 +24,7 @@ async fn main() -> anyhow::Result<()> {
     let connections = load_connections(project_path.as_path())?;
     let app = App::new(project_path.as_path().to_path_buf(), connections);
 
-    tui::run(app)?;
+    tui::run(app).await?;
 
     Ok(())
 }

@@ -1,12 +1,14 @@
 use std::path::PathBuf;
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::widgets::ListState;
 
 use crate::{
     bindings::{self, Action},
     connection_form::{FormAction, NewConnectionForm},
     connections::{Connection, save_connections},
+    db::test_connection,
+    notifications::Notifications,
 };
 
 #[derive(Debug)]
@@ -16,7 +18,7 @@ pub struct App {
     pub connection_list_state: ListState,
     pub view: View,
     pub modal: Option<Modal>,
-    pub notification: Option<String>,
+    pub notifications: Notifications,
     pub show_help: bool,
     should_quit: bool,
 }
@@ -36,6 +38,11 @@ pub enum Modal {
     ConnectionInfo {
         connection: Connection,
     },
+    NotificationsHistory {
+        selected: usize,
+        details: Option<usize>,
+        previous: Option<Box<Modal>>,
+    },
     NewConnection(NewConnectionForm),
 }
 
@@ -52,7 +59,7 @@ impl App {
             connection_list_state,
             view: View::Connections,
             modal: None,
-            notification: None,
+            notifications: Notifications::default(),
             show_help: false,
             should_quit: false,
         }
@@ -62,24 +69,32 @@ impl App {
         self.should_quit
     }
 
-    pub fn handle_key(&mut self, key: KeyEvent) {
+    pub async fn handle_key(&mut self, key: KeyEvent) {
+        if self.is_notifications_history_key(key) {
+            self.open_notifications_history();
+            return;
+        }
+
         if self.show_help {
             self.handle_help_key(key);
             return;
         }
 
         if let Some(modal) = self.modal.take() {
-            self.handle_modal_key(modal, key);
+            self.handle_modal_key(modal, key).await;
             return;
         }
 
         match self.view {
-            View::Connections => self.handle_connections_action(bindings::action_for_key(key)),
+            View::Connections => {
+                self.handle_connections_action(bindings::action_for_key(key))
+                    .await
+            }
             View::Database { .. } => self.handle_database_key(key),
         }
     }
 
-    fn handle_connections_action(&mut self, action: Action) {
+    async fn handle_connections_action(&mut self, action: Action) {
         match action {
             Action::MoveDown => self.select_next_connection(),
             Action::MoveUp => self.select_previous_connection(),
@@ -89,6 +104,7 @@ impl App {
             }
             Action::EditConnection => self.edit_selected_connection(),
             Action::ShowInfo => self.show_selected_connection_info(),
+            Action::TestConnection => self.test_selected_connection().await,
             Action::Connect => self.open_selected_connection(),
             Action::ToggleHelp => self.show_help = true,
             Action::Quit => self.should_quit = true,
@@ -105,7 +121,7 @@ impl App {
         }
     }
 
-    fn handle_modal_key(&mut self, modal: Modal, key: KeyEvent) {
+    async fn handle_modal_key(&mut self, modal: Modal, key: KeyEvent) {
         match modal {
             Modal::ConfirmDelete {
                 connection_id,
@@ -114,7 +130,14 @@ impl App {
                 self.handle_delete_modal_key(connection_id, connection_name, key);
             }
             Modal::ConnectionInfo { connection } => self.handle_info_modal_key(connection, key),
-            Modal::NewConnection(mut form) => self.handle_new_connection_form_key(&mut form, key),
+            Modal::NotificationsHistory {
+                selected,
+                details,
+                previous,
+            } => self.handle_notifications_history_key(selected, details, previous, key),
+            Modal::NewConnection(mut form) => {
+                self.handle_new_connection_form_key(&mut form, key).await
+            }
         }
     }
 
@@ -156,18 +179,91 @@ impl App {
         }
     }
 
-    fn handle_new_connection_form_key(&mut self, form: &mut NewConnectionForm, key: KeyEvent) {
+    async fn handle_new_connection_form_key(
+        &mut self,
+        form: &mut NewConnectionForm,
+        key: KeyEvent,
+    ) {
         match form.handle_key(key) {
             FormAction::None => self.modal = Some(Modal::NewConnection(form.clone())),
             FormAction::Cancel => self.notify("new connection cancelled"),
             FormAction::Test => {
-                self.notify(format!(
-                    "test connection `{}` placeholder; SSH is tested separately when enabled",
-                    form.name.trim()
-                ));
+                let connection = form.to_connection();
+                match test_connection(&connection).await {
+                    Ok(()) => {
+                        self.notify(format!("connection `{}` test succeeded", connection.name))
+                    }
+                    Err(error) => self.notify_error(format!(
+                        "connection `{}` test failed: {error}",
+                        connection.name
+                    )),
+                }
                 self.modal = Some(Modal::NewConnection(form.clone()));
             }
             FormAction::Save => self.save_connection_from_form(form),
+        }
+    }
+
+    fn handle_notifications_history_key(
+        &mut self,
+        selected: usize,
+        details: Option<usize>,
+        previous: Option<Box<Modal>>,
+        key: KeyEvent,
+    ) {
+        if let Some(detail_index) = details {
+            match key.code {
+                KeyCode::Esc | KeyCode::Enter => {
+                    self.modal = Some(Modal::NotificationsHistory {
+                        selected,
+                        details: None,
+                        previous,
+                    });
+                }
+                KeyCode::Char('Q') => self.should_quit = true,
+                _ => {
+                    self.modal = Some(Modal::NotificationsHistory {
+                        selected,
+                        details: Some(detail_index),
+                        previous,
+                    });
+                }
+            }
+            return;
+        }
+
+        let len = self.notifications.history().len();
+        match key.code {
+            KeyCode::Esc => self.modal = previous.map(|modal| *modal),
+            KeyCode::Enter if len > 0 => {
+                self.modal = Some(Modal::NotificationsHistory {
+                    selected,
+                    details: Some(selected.min(len - 1)),
+                    previous,
+                });
+            }
+            KeyCode::Char('j') | KeyCode::Down if len > 0 => {
+                self.modal = Some(Modal::NotificationsHistory {
+                    selected: (selected + 1) % len,
+                    details: None,
+                    previous,
+                });
+            }
+            KeyCode::Char('k') | KeyCode::Up if len > 0 => {
+                self.modal = Some(Modal::NotificationsHistory {
+                    selected: if selected == 0 { len - 1 } else { selected - 1 },
+                    details: None,
+                    previous,
+                });
+            }
+            KeyCode::Char('Q') => self.should_quit = true,
+            _ => {
+                self.modal = Some(Modal::NotificationsHistory {
+                    selected,
+                    details: None,
+                    previous,
+                });
+            }
         }
     }
 
@@ -341,6 +437,21 @@ impl App {
         }
     }
 
+    async fn test_selected_connection(&mut self) {
+        let Some(connection) = self.selected_connection().cloned() else {
+            self.notify("no connection selected to test");
+            return;
+        };
+
+        match test_connection(&connection).await {
+            Ok(()) => self.notify(format!("connection `{}` test succeeded", connection.name)),
+            Err(error) => self.notify_error(format!(
+                "connection `{}` test failed: {error}",
+                connection.name
+            )),
+        }
+    }
+
     fn selected_connection_name(&self) -> Option<String> {
         self.selected_connection()
             .map(|connection| connection.name.clone())
@@ -367,6 +478,29 @@ impl App {
     }
 
     fn notify(&mut self, message: impl Into<String>) {
-        self.notification = Some(message.into());
+        self.notifications.push(message);
+    }
+
+    fn notify_error(&mut self, message: impl Into<String>) {
+        self.notifications.push_error(message);
+    }
+
+    fn open_notifications_history(&mut self) {
+        let previous = self.modal.take().map(Box::new);
+        let len = self.notifications.history().len();
+        self.modal = Some(Modal::NotificationsHistory {
+            selected: len.saturating_sub(1),
+            details: None,
+            previous,
+        });
+    }
+
+    fn is_notifications_history_key(&self, key: KeyEvent) -> bool {
+        if key.code == KeyCode::Char('i') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            return true;
+        }
+
+        // Many terminals encode Ctrl+I as Tab. Keep plain Tab available for forms.
+        key.code == KeyCode::Tab && self.modal.is_none() && !self.show_help
     }
 }

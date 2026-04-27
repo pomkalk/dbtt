@@ -14,6 +14,7 @@ use crate::{
     },
     connections::Connection,
     file_picker::FilePickerState,
+    notifications::NotificationKind,
 };
 
 pub fn render(frame: &mut Frame, app: &mut App) {
@@ -30,11 +31,15 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     render_footer(frame, app, footer_area);
 
     if let Some(modal) = &app.modal {
-        render_modal(frame, modal);
+        render_modal(frame, app, modal);
     }
 
     if app.show_help {
         render_help(frame, app);
+    }
+
+    if !matches!(app.modal, Some(Modal::NotificationsHistory { .. })) {
+        super::notifications::render(frame, &app.notifications);
     }
 }
 
@@ -121,25 +126,19 @@ fn render_database(frame: &mut Frame, app: &App, area: Rect, connection_name: &s
 fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
     let bindings = match app.view {
         View::Connections => {
-            "j/k: select | c/Enter: connect | n: new | e: edit | i: info | d: delete | h: help | Q: quit"
+            "j/k: select | c/Enter: connect | n: new | e: edit | i: info | t: test | d: delete | h: help | Ctrl+I: notifications | q/Q: quit"
         }
-        View::Database { .. } => "Esc/q: connections | h: help | Q: quit",
+        View::Database { .. } => "Esc/q: connections | h: help | Ctrl+I: notifications | Q: quit",
     };
 
-    let status = app
-        .notification
-        .as_ref()
-        .map(|message| format!("{bindings} | notification: {message}"))
-        .unwrap_or_else(|| format!("{bindings} | press h for help"));
-
     let footer = Paragraph::new(Line::from(Span::styled(
-        status,
+        format!("{bindings} | press h for help"),
         Style::default().fg(Color::Yellow),
     )));
     frame.render_widget(footer, area);
 }
 
-fn render_modal(frame: &mut Frame, modal: &Modal) {
+fn render_modal(frame: &mut Frame, app: &App, modal: &Modal) {
     match modal {
         Modal::ConfirmDelete {
             connection_name, ..
@@ -160,6 +159,16 @@ fn render_modal(frame: &mut Frame, modal: &Modal) {
             frame.render_widget(paragraph, area);
         }
         Modal::ConnectionInfo { connection } => render_connection_info_modal(frame, connection),
+        Modal::NotificationsHistory {
+            selected,
+            details,
+            previous,
+        } => {
+            if let Some(previous) = previous {
+                render_modal(frame, app, previous);
+            }
+            render_notifications_history_modal(frame, app, *selected, *details);
+        }
         Modal::NewConnection(form) => render_new_connection_modal(frame, form),
     }
 }
@@ -230,6 +239,89 @@ fn render_connection_info_modal(frame: &mut Frame, connection: &Connection) {
     let paragraph = Paragraph::new(lines)
         .block(Block::bordered().title(" Connection info "))
         .wrap(Wrap { trim: true });
+    frame.render_widget(paragraph, area);
+}
+
+fn render_notifications_history_modal(
+    frame: &mut Frame,
+    app: &App,
+    selected: usize,
+    details: Option<usize>,
+) {
+    if let Some(index) = details {
+        render_notification_details_modal(frame, app, index);
+        return;
+    }
+
+    let area = centered_rect(64, 60, frame.area());
+    frame.render_widget(Clear, area);
+
+    let history = app.notifications.history();
+    let mut lines = Vec::new();
+    if history.is_empty() {
+        lines.push(Line::from("No notifications in this session."));
+    } else {
+        lines.extend(
+            history
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(index, notification)| {
+                    let focused = index == selected.min(history.len() - 1);
+                    let style = if focused {
+                        Style::default()
+                            .fg(Color::Black)
+                            .bg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default()
+                    };
+                    Line::from(vec![
+                        Span::styled(
+                            if focused { "> " } else { "  " },
+                            Style::default().fg(Color::Cyan),
+                        ),
+                        Span::styled(
+                            notification_kind_label(notification.kind),
+                            Style::default().fg(notification_kind_color(notification.kind)),
+                        ),
+                        Span::styled(short_notification_text(&notification.message), style),
+                    ])
+                }),
+        );
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from("j/k: move | Enter: details | Esc: close"));
+
+    let paragraph = Paragraph::new(lines)
+        .block(Block::bordered().title(" Notifications "))
+        .wrap(Wrap { trim: true });
+    frame.render_widget(paragraph, area);
+}
+
+fn render_notification_details_modal(frame: &mut Frame, app: &App, index: usize) {
+    let area = centered_rect(64, 34, frame.area());
+    frame.render_widget(Clear, area);
+
+    let notification = app.notifications.history().get(index).cloned();
+    let title = notification
+        .as_ref()
+        .map(|notification| match notification.kind {
+            NotificationKind::Info => " Notification details: info ",
+            NotificationKind::Error => " Notification details: error ",
+        })
+        .unwrap_or(" Notification details ");
+    let message = notification
+        .map(|notification| notification.message)
+        .unwrap_or_else(|| "Notification was not found.".to_string());
+    let paragraph = Paragraph::new(vec![
+        Line::from(message),
+        Line::from(""),
+        Line::from("Esc/Enter: back"),
+    ])
+    .block(Block::bordered().title(title))
+    .wrap(Wrap { trim: true });
     frame.render_widget(paragraph, area);
 }
 
@@ -667,6 +759,34 @@ fn masked_value(value: &str) -> String {
         "<password>".to_string()
     } else {
         "*".repeat(value.chars().count())
+    }
+}
+
+fn short_notification_text(message: &str) -> String {
+    const MAX_LEN: usize = 56;
+    if message.chars().count() <= MAX_LEN {
+        return message.to_string();
+    }
+
+    let mut value = message
+        .chars()
+        .take(MAX_LEN.saturating_sub(3))
+        .collect::<String>();
+    value.push_str("...");
+    value
+}
+
+fn notification_kind_label(kind: NotificationKind) -> &'static str {
+    match kind {
+        NotificationKind::Info => "Info: ",
+        NotificationKind::Error => "Error: ",
+    }
+}
+
+fn notification_kind_color(kind: NotificationKind) -> Color {
+    match kind {
+        NotificationKind::Info => Color::Cyan,
+        NotificationKind::Error => Color::Red,
     }
 }
 
