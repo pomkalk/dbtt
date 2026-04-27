@@ -121,6 +121,14 @@ pub const DATABASE_BINDINGS: &[Binding] = &[
         description: "edit selected cell",
     },
     Binding {
+        keys: "A",
+        description: "add new row",
+    },
+    Binding {
+        keys: "D",
+        description: "duplicate selected row",
+    },
+    Binding {
         keys: "Ctrl+A",
         description: "show pending table edits",
     },

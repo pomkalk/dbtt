@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::widgets::ListState;
 use tokio::task::JoinHandle;
+use uuid::Uuid;
 
 use crate::{
     bindings::{self, Action},
@@ -10,9 +11,9 @@ use crate::{
     connections::{Connection, load_connections, save_connections},
     database_view::{
         CellEditForm, DatabaseFocus, DatabaseRow, DatabaseViewState, DatabaseVisibilityForm,
-        LeftTab, PendingTableChange, PendingTableDelete, PendingTableEdit, PendingTableEditsForm,
-        SelectedEntity, TableColumnsForm, TablePropertiesTab, TableQueryFocus, TableQueryForm,
-        WorkspaceTab,
+        LeftTab, NewRowField, NewRowForm, PendingTableChange, PendingTableDelete, PendingTableEdit,
+        PendingTableEditsForm, PendingTableInsert, SelectedEntity, TableColumnsForm,
+        TablePropertiesTab, TableQueryFocus, TableQueryForm, WorkspaceTab,
     },
     db::{
         TableColumn, TableData, execute_queries, list_databases, list_entities, table_count,
@@ -73,6 +74,7 @@ pub enum Modal {
     DatabaseVisibility(DatabaseVisibilityForm),
     TableColumns(TableColumnsForm),
     TableQuery(TableQueryForm),
+    NewRow(NewRowForm),
     CellEdit(CellEditForm),
     PendingTableEdits(PendingTableEditsForm),
     TableLimitInput {
@@ -405,6 +407,18 @@ impl App {
             {
                 self.open_pending_table_edits_modal(state);
             }
+            KeyCode::Char('A')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.open_new_row_modal(state);
+            }
+            KeyCode::Char('D')
+                if state.focus == DatabaseFocus::WorkspaceBody
+                    && state.workspace_tab == WorkspaceTab::Data =>
+            {
+                self.open_duplicate_row_modal(state);
+            }
             KeyCode::Char('u')
                 if state.focus == DatabaseFocus::WorkspaceBody
                     && state.workspace_tab == WorkspaceTab::Data =>
@@ -576,6 +590,7 @@ impl App {
             }
             Modal::TableColumns(mut form) => self.handle_table_columns_key(&mut form, key),
             Modal::TableQuery(mut form) => self.handle_table_query_key(&mut form, key).await,
+            Modal::NewRow(mut form) => self.handle_new_row_key(&mut form, key),
             Modal::CellEdit(mut form) => self.handle_cell_edit_key(&mut form, key),
             Modal::PendingTableEdits(mut form) => {
                 self.handle_pending_table_edits_key(&mut form, key).await
@@ -835,6 +850,121 @@ impl App {
                 update_table_query_completion(form);
                 self.modal = Some(Modal::TableQuery(form.clone()));
             }
+        }
+    }
+
+    fn handle_new_row_key(&mut self, form: &mut NewRowForm, key: KeyEvent) {
+        if form.action_menu_open {
+            match key.code {
+                KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('n')
+                    if key.modifiers.contains(KeyModifiers::CONTROL) =>
+                {
+                    form.action_menu_open = false;
+                    self.modal = Some(Modal::NewRow(form.clone()));
+                }
+                KeyCode::Enter => {
+                    if let Some(field) = form.selected_field_mut() {
+                        field.value = Uuid::new_v4().to_string();
+                        field.cursor = field.value.len();
+                        field.null_value = false;
+                    }
+                    form.action_menu_open = false;
+                    self.modal = Some(Modal::NewRow(form.clone()));
+                }
+                _ => self.modal = Some(Modal::NewRow(form.clone())),
+            }
+            return;
+        }
+
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {}
+            KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.queue_new_row(form);
+            }
+            KeyCode::Char('n') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                form.action_menu_open = true;
+                self.modal = Some(Modal::NewRow(form.clone()));
+            }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                let Some(field) = form.selected_field_mut() else {
+                    self.modal = Some(Modal::NewRow(form.clone()));
+                    return;
+                };
+                if field.nullable {
+                    field.null_value = true;
+                } else {
+                    self.notify_error("field does not allow NULL");
+                }
+                self.modal = Some(Modal::NewRow(form.clone()));
+            }
+            KeyCode::Char('j') | KeyCode::Down | KeyCode::Tab => {
+                form.select_next();
+                self.modal = Some(Modal::NewRow(form.clone()));
+            }
+            KeyCode::Char('k') | KeyCode::Up | KeyCode::BackTab => {
+                form.select_previous();
+                self.modal = Some(Modal::NewRow(form.clone()));
+            }
+            KeyCode::Left => {
+                if let Some(field) = form.selected_field_mut() {
+                    field.cursor = previous_char_boundary(&field.value, field.cursor);
+                }
+                self.modal = Some(Modal::NewRow(form.clone()));
+            }
+            KeyCode::Right => {
+                if let Some(field) = form.selected_field_mut() {
+                    field.cursor = next_char_boundary(&field.value, field.cursor);
+                }
+                self.modal = Some(Modal::NewRow(form.clone()));
+            }
+            KeyCode::Home => {
+                if let Some(field) = form.selected_field_mut() {
+                    field.cursor = 0;
+                }
+                self.modal = Some(Modal::NewRow(form.clone()));
+            }
+            KeyCode::End => {
+                if let Some(field) = form.selected_field_mut() {
+                    field.cursor = field.value.len();
+                }
+                self.modal = Some(Modal::NewRow(form.clone()));
+            }
+            KeyCode::Backspace => {
+                if let Some(field) = form.selected_field_mut() {
+                    field.null_value = false;
+                    field.cursor = clamp_char_boundary(&field.value, field.cursor);
+                    if field.cursor > 0 {
+                        let previous = previous_char_boundary(&field.value, field.cursor);
+                        field.value.drain(previous..field.cursor);
+                        field.cursor = previous;
+                    }
+                }
+                self.modal = Some(Modal::NewRow(form.clone()));
+            }
+            KeyCode::Delete => {
+                if let Some(field) = form.selected_field_mut() {
+                    field.null_value = false;
+                    field.cursor = clamp_char_boundary(&field.value, field.cursor);
+                    if field.cursor < field.value.len() {
+                        let next = next_char_boundary(&field.value, field.cursor);
+                        field.value.drain(field.cursor..next);
+                    }
+                }
+                self.modal = Some(Modal::NewRow(form.clone()));
+            }
+            KeyCode::Char(char)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                if let Some(field) = form.selected_field_mut() {
+                    field.null_value = false;
+                    field.cursor = clamp_char_boundary(&field.value, field.cursor);
+                    field.value.insert(field.cursor, char);
+                    field.cursor += char.len_utf8();
+                }
+                self.modal = Some(Modal::NewRow(form.clone()));
+            }
+            _ => self.modal = Some(Modal::NewRow(form.clone())),
         }
     }
 
@@ -1135,6 +1265,30 @@ impl App {
         before != state.pending_edits.len()
     }
 
+    fn queue_new_row(&mut self, form: &NewRowForm) {
+        let values = form
+            .fields
+            .iter()
+            .map(|field| {
+                (
+                    field.name.clone(),
+                    (!field.null_value).then(|| field.value.clone()),
+                )
+            })
+            .collect::<Vec<_>>();
+        let sql = build_insert_sql(self.current_driver_name(), &form.entity, &values);
+        let insert = PendingTableInsert {
+            database: form.database.clone(),
+            entity: form.entity.clone(),
+            values,
+            sql,
+        };
+        if let View::Database(state) = &mut self.view {
+            state.pending_inserts.push(insert);
+        }
+        self.notify_success("new row insert queued");
+    }
+
     fn mark_selected_row_for_deletion(&mut self, state: &mut DatabaseViewState) {
         let Some(entity) = state.selected_entity.clone() else {
             self.notify_error("no table selected");
@@ -1280,6 +1434,7 @@ impl App {
             Ok(()) => {
                 state.pending_edits.clear();
                 state.pending_deletes.clear();
+                state.pending_inserts.clear();
                 self.notify_success(format!("applied {total} table changes"));
                 self.refresh_selected_table(state).await;
             }
@@ -2063,6 +2218,135 @@ impl App {
         self.modal = Some(Modal::PendingTableEdits(form));
     }
 
+    fn open_new_row_modal(&mut self, state: DatabaseViewState) {
+        let Some(entity) = state.selected_entity.clone() else {
+            self.notify_error("no table selected");
+            self.view = View::Database(state);
+            return;
+        };
+        if entity.kind != crate::db::DatabaseEntityKind::Table {
+            self.notify_error("only tables can be inserted into");
+            self.view = View::Database(state);
+            return;
+        }
+        let Some(properties) = &state.selected_table_properties else {
+            self.notify_error("table properties are not loaded");
+            self.view = View::Database(state);
+            return;
+        };
+        let fields = properties
+            .columns
+            .iter()
+            .map(|column| NewRowField {
+                name: column.name.clone(),
+                data_type: column.data_type.clone(),
+                nullable: column.nullable,
+                value: String::new(),
+                cursor: 0,
+                null_value: column.nullable,
+            })
+            .collect::<Vec<_>>();
+        if fields.is_empty() {
+            self.notify_error("table has no columns");
+            self.view = View::Database(state);
+            return;
+        }
+
+        self.view = View::Database(state);
+        self.modal = Some(Modal::NewRow(NewRowForm {
+            database: entity.database,
+            entity: entity.name,
+            fields,
+            selected: 0,
+            action_menu_open: false,
+        }));
+    }
+
+    fn open_duplicate_row_modal(&mut self, state: DatabaseViewState) {
+        let Some(entity) = state.selected_entity.clone() else {
+            self.notify_error("no table selected");
+            self.view = View::Database(state);
+            return;
+        };
+        if entity.kind != crate::db::DatabaseEntityKind::Table {
+            self.notify_error("only tables can be inserted into");
+            self.view = View::Database(state);
+            return;
+        }
+        let Some(properties) = &state.selected_table_properties else {
+            self.notify_error("table properties are not loaded");
+            self.view = View::Database(state);
+            return;
+        };
+        let Some(data) = &state.selected_table_data else {
+            self.notify_error("no table data loaded");
+            self.view = View::Database(state);
+            return;
+        };
+        let Some(row) = data.rows.get(state.selected_data_row) else {
+            self.notify_error("selected row is outside loaded data");
+            self.view = View::Database(state);
+            return;
+        };
+
+        let row_index = data.offset + state.selected_data_row;
+        let fields = properties
+            .columns
+            .iter()
+            .map(|column| {
+                let source_value = data
+                    .columns
+                    .iter()
+                    .position(|name| name == &column.name)
+                    .and_then(|column_index| {
+                        state
+                            .pending_edits
+                            .iter()
+                            .find(|edit| {
+                                edit.database == entity.database
+                                    && edit.entity == entity.name
+                                    && edit.row_index == row_index
+                                    && edit.column_index == column_index
+                            })
+                            .map(|edit| {
+                                edit.new_value
+                                    .clone()
+                                    .unwrap_or_else(|| "[NULL]".to_string())
+                            })
+                            .or_else(|| row.get(column_index).cloned())
+                    });
+                let null_value = column.nullable && source_value.as_deref() == Some("[NULL]");
+                let value = source_value
+                    .filter(|value| value != "[NULL]")
+                    .unwrap_or_default();
+                let cursor = value.len();
+
+                NewRowField {
+                    name: column.name.clone(),
+                    data_type: column.data_type.clone(),
+                    nullable: column.nullable,
+                    value,
+                    cursor,
+                    null_value,
+                }
+            })
+            .collect::<Vec<_>>();
+        if fields.is_empty() {
+            self.notify_error("table has no columns");
+            self.view = View::Database(state);
+            return;
+        }
+
+        self.view = View::Database(state);
+        self.modal = Some(Modal::NewRow(NewRowForm {
+            database: entity.database,
+            entity: entity.name,
+            fields,
+            selected: 0,
+            action_menu_open: false,
+        }));
+    }
+
     fn open_table_columns_modal(&mut self, state: DatabaseViewState) {
         let Some(data) = &state.selected_table_data else {
             self.notify_error("no table data loaded");
@@ -2380,6 +2664,13 @@ fn pending_table_changes(state: &DatabaseViewState) -> Vec<PendingTableChange> {
                 .cloned()
                 .map(PendingTableChange::Delete),
         )
+        .chain(
+            state
+                .pending_inserts
+                .iter()
+                .cloned()
+                .map(PendingTableChange::Insert),
+        )
         .collect()
 }
 
@@ -2388,7 +2679,7 @@ fn apply_pending_table_changes(state: &mut DatabaseViewState, changes: &[Pending
         .iter()
         .filter_map(|change| match change {
             PendingTableChange::Edit(edit) => Some(edit.clone()),
-            PendingTableChange::Delete(_) => None,
+            PendingTableChange::Delete(_) | PendingTableChange::Insert(_) => None,
         })
         .collect();
     state.pending_deletes = changes
@@ -2396,6 +2687,14 @@ fn apply_pending_table_changes(state: &mut DatabaseViewState, changes: &[Pending
         .filter_map(|change| match change {
             PendingTableChange::Edit(_) => None,
             PendingTableChange::Delete(delete) => Some(delete.clone()),
+            PendingTableChange::Insert(_) => None,
+        })
+        .collect();
+    state.pending_inserts = changes
+        .iter()
+        .filter_map(|change| match change {
+            PendingTableChange::Edit(_) | PendingTableChange::Delete(_) => None,
+            PendingTableChange::Insert(insert) => Some(insert.clone()),
         })
         .collect();
 }
@@ -2446,6 +2745,32 @@ fn build_delete_sql(driver: Option<&str>, table: &str, pk_values: &[(String, Str
         "DELETE FROM {} WHERE {}",
         quote_identifier_for_driver(driver, table),
         where_clause
+    )
+}
+
+fn build_insert_sql(
+    driver: Option<&str>,
+    table: &str,
+    values: &[(String, Option<String>)],
+) -> String {
+    let columns = values
+        .iter()
+        .map(|(column, _)| quote_identifier_for_driver(driver, column))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let values = values
+        .iter()
+        .map(|(_, value)| {
+            value
+                .as_deref()
+                .map(sql_literal)
+                .unwrap_or_else(|| "NULL".to_string())
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "INSERT INTO {} ({columns}) VALUES ({values})",
+        quote_identifier_for_driver(driver, table),
     )
 }
 

@@ -31,6 +31,7 @@ pub struct DatabaseViewState {
     pub table_sort: String,
     pub pending_edits: Vec<PendingTableEdit>,
     pub pending_deletes: Vec<PendingTableDelete>,
+    pub pending_inserts: Vec<PendingTableInsert>,
     pub databases: Vec<DatabaseNode>,
     pub selected_row: usize,
 }
@@ -137,6 +138,25 @@ pub struct CellEditForm {
 }
 
 #[derive(Debug, Clone)]
+pub struct NewRowForm {
+    pub database: String,
+    pub entity: String,
+    pub fields: Vec<NewRowField>,
+    pub selected: usize,
+    pub action_menu_open: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewRowField {
+    pub name: String,
+    pub data_type: String,
+    pub nullable: bool,
+    pub value: String,
+    pub cursor: usize,
+    pub null_value: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct PendingTableEdit {
     pub database: String,
     pub entity: String,
@@ -159,9 +179,18 @@ pub struct PendingTableDelete {
 }
 
 #[derive(Debug, Clone)]
+pub struct PendingTableInsert {
+    pub database: String,
+    pub entity: String,
+    pub values: Vec<(String, Option<String>)>,
+    pub sql: String,
+}
+
+#[derive(Debug, Clone)]
 pub enum PendingTableChange {
     Edit(PendingTableEdit),
     Delete(PendingTableDelete),
+    Insert(PendingTableInsert),
 }
 
 impl PendingTableChange {
@@ -169,6 +198,7 @@ impl PendingTableChange {
         match self {
             Self::Edit(edit) => &edit.database,
             Self::Delete(delete) => &delete.database,
+            Self::Insert(insert) => &insert.database,
         }
     }
 
@@ -176,6 +206,7 @@ impl PendingTableChange {
         match self {
             Self::Edit(edit) => &edit.sql,
             Self::Delete(delete) => &delete.sql,
+            Self::Insert(insert) => &insert.sql,
         }
     }
 }
@@ -223,6 +254,7 @@ impl DatabaseViewState {
             table_sort: String::new(),
             pending_edits: Vec::new(),
             pending_deletes: Vec::new(),
+            pending_inserts: Vec::new(),
             databases: databases
                 .into_iter()
                 .map(|name| DatabaseNode {
@@ -731,6 +763,28 @@ impl PendingTableEditsForm {
         self.changes.remove(self.selected);
         if self.selected >= self.changes.len() {
             self.selected = self.changes.len().saturating_sub(1);
+        }
+    }
+}
+
+impl NewRowForm {
+    pub fn selected_field_mut(&mut self) -> Option<&mut NewRowField> {
+        self.fields.get_mut(self.selected)
+    }
+
+    pub fn select_next(&mut self) {
+        if !self.fields.is_empty() {
+            self.selected = (self.selected + 1) % self.fields.len();
+        }
+    }
+
+    pub fn select_previous(&mut self) {
+        if self.fields.is_empty() {
+            self.selected = 0;
+        } else if self.selected == 0 {
+            self.selected = self.fields.len() - 1;
+        } else {
+            self.selected -= 1;
         }
     }
 }

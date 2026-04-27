@@ -6,7 +6,9 @@ use ratatui::{
     widgets::{Cell, Paragraph, Row, Table, Wrap},
 };
 
-use crate::database_view::{DatabaseFocus, DatabaseViewState, PendingTableEdit, WorkspaceTab};
+use crate::database_view::{
+    DatabaseFocus, DatabaseViewState, PendingTableEdit, PendingTableInsert, WorkspaceTab,
+};
 
 use super::text::table_display_value;
 
@@ -153,9 +155,7 @@ pub(super) fn render_table_data(
         let sorted_header_style = Style::default()
             .fg(Color::Yellow)
             .add_modifier(Modifier::BOLD);
-        let mut header_cells = vec![
-            Cell::from("#").style(default_header_style),
-        ];
+        let mut header_cells = vec![Cell::from("#").style(default_header_style)];
         for (column_index, _) in &visible_columns {
             header_cells.push(Cell::from("│").style(grid_style));
             let column_name = &data.columns[*column_index];
@@ -181,7 +181,34 @@ pub(super) fn render_table_data(
             header_cells.push(Cell::from(header).style(style));
         }
         let header = Row::new(header_cells);
-        let rows = visible_rows
+        let pending_inserts = selected_entity_pending_inserts(state);
+        let insert_rows = pending_inserts
+            .iter()
+            .enumerate()
+            .map(|(insert_index, insert)| {
+                let mut cells = vec![
+                    Cell::from(format!("+{}", insert_index + 1)).style(
+                        Style::default()
+                            .fg(Color::Black)
+                            .bg(Color::Green)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                ];
+                for (column_index, _) in &visible_columns {
+                    let column_name = &data.columns[*column_index];
+                    cells.push(Cell::from("│").style(grid_style));
+                    cells.push(
+                        Cell::from(pending_insert_cell_value(insert, column_name)).style(
+                            Style::default()
+                                .fg(Color::Black)
+                                .bg(Color::Green)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                    );
+                }
+                Row::new(cells)
+            });
+        let data_rows = visible_rows
             .iter()
             .enumerate()
             .map(|(visible_row_index, row)| {
@@ -232,6 +259,7 @@ pub(super) fn render_table_data(
 
                 Row::new(cells)
             });
+        let rows = insert_rows.chain(data_rows);
 
         let table = Table::new(rows, widths).header(header).column_spacing(0);
         frame.render_widget(table, table_area);
@@ -272,7 +300,8 @@ pub(super) fn render_table_data(
                 .add_modifier(Modifier::BOLD),
         ));
     }
-    let pending_changes_count = state.pending_edits.len() + state.pending_deletes.len();
+    let pending_changes_count =
+        state.pending_edits.len() + state.pending_deletes.len() + state.pending_inserts.len();
     if pending_changes_count > 0 {
         if !left_footer_spans.is_empty() {
             left_footer_spans.push(Span::raw("  "));
@@ -472,6 +501,27 @@ fn sync_data_column_offset(
 fn pending_edit_display_value(edit: &PendingTableEdit) -> String {
     edit.new_value
         .as_deref()
+        .map(table_display_value)
+        .unwrap_or_else(|| "[NULL]".to_string())
+}
+
+fn selected_entity_pending_inserts(state: &DatabaseViewState) -> Vec<&PendingTableInsert> {
+    let Some(entity) = &state.selected_entity else {
+        return Vec::new();
+    };
+    state
+        .pending_inserts
+        .iter()
+        .filter(|insert| insert.database == entity.database && insert.entity == entity.name)
+        .collect()
+}
+
+fn pending_insert_cell_value(insert: &PendingTableInsert, column_name: &str) -> String {
+    insert
+        .values
+        .iter()
+        .find(|(name, _)| name == column_name)
+        .and_then(|(_, value)| value.as_deref())
         .map(table_display_value)
         .unwrap_or_else(|| "[NULL]".to_string())
 }

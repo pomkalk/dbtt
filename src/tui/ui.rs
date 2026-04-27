@@ -14,8 +14,9 @@ use crate::{
     },
     connections::Connection,
     database_view::{
-        CellEditForm, DatabaseVisibilityForm, PendingTableChange, PendingTableDelete,
-        PendingTableEdit, PendingTableEditsForm, TableColumnsForm, TableQueryFocus, TableQueryForm,
+        CellEditForm, DatabaseVisibilityForm, NewRowField, NewRowForm, PendingTableChange,
+        PendingTableDelete, PendingTableEdit, PendingTableEditsForm, PendingTableInsert,
+        TableColumnsForm, TableQueryFocus, TableQueryForm,
     },
     file_picker::FilePickerState,
 };
@@ -101,6 +102,7 @@ fn render_modal(frame: &mut Frame, app: &App, modal: &Modal) {
         Modal::DatabaseVisibility(form) => render_database_visibility_modal(frame, form),
         Modal::TableColumns(form) => render_table_columns_modal(frame, form),
         Modal::TableQuery(form) => render_table_query_modal(frame, form),
+        Modal::NewRow(form) => render_new_row_modal(frame, form),
         Modal::CellEdit(form) => render_cell_edit_modal(frame, form),
         Modal::PendingTableEdits(form) => render_pending_table_edits_modal(frame, form),
         Modal::TableLimitInput { value, cursor } => render_table_limit_modal(frame, value, *cursor),
@@ -245,6 +247,119 @@ fn render_cell_edit_modal(frame: &mut Frame, form: &CellEditForm) {
     }
 }
 
+fn render_new_row_modal(frame: &mut Frame, form: &NewRowForm) {
+    let area = centered_rect(78, 76, frame.area());
+    frame.render_widget(Clear, area);
+    let block = Block::bordered().title(" New row ");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let [list_area, help_area] =
+        Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(inner);
+    let visible_rows = list_area.height.max(1) as usize;
+    let start = modal_scroll_start(form.selected, visible_rows);
+    let end = (start + visible_rows).min(form.fields.len());
+    let lines = form.fields[start..end]
+        .iter()
+        .enumerate()
+        .map(|(offset, field)| {
+            let index = start + offset;
+            new_row_field_line(field, index == form.selected)
+        })
+        .collect::<Vec<_>>();
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), list_area);
+    frame.render_widget(
+        Paragraph::new(
+            "j/k: field | Ctrl+U: NULL | Ctrl+N: actions | Ctrl+S: queue insert | Esc/q: cancel",
+        ),
+        help_area,
+    );
+
+    if let Some(field) = form.fields.get(form.selected) {
+        if !field.null_value {
+            let visible_index = form.selected.saturating_sub(start);
+            if visible_index < visible_rows {
+                let label_width = 30usize;
+                let cursor_width = field.value[..field.cursor.min(field.value.len())]
+                    .chars()
+                    .count();
+                frame.set_cursor_position(Position::new(
+                    list_area.x
+                        + 2
+                        + (label_width + cursor_width)
+                            .min(list_area.width.saturating_sub(2) as usize)
+                            as u16,
+                    list_area.y + visible_index as u16,
+                ));
+            }
+        }
+    }
+
+    if form.action_menu_open {
+        render_new_row_action_menu(frame, area);
+    }
+}
+
+fn new_row_field_line(field: &NewRowField, selected: bool) -> Line<'static> {
+    let label_style = if selected {
+        Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+    };
+    let value = if field.null_value {
+        "NULL".to_string()
+    } else if field.value.is_empty() {
+        "[EMPTY]".to_string()
+    } else {
+        field.value.clone()
+    };
+    Line::from(vec![
+        Span::styled(if selected { "> " } else { "  " }, label_style),
+        Span::styled(
+            format!(
+                "{:<18} {:<10} ",
+                truncate(&field.name, 18),
+                truncate(&field.data_type, 10)
+            ),
+            label_style,
+        ),
+        Span::raw(value),
+    ])
+}
+
+fn render_new_row_action_menu(frame: &mut Frame, parent: Rect) {
+    let area = Rect {
+        x: parent.x + parent.width.saturating_sub(34) / 2,
+        y: parent.y + parent.height.saturating_sub(7) / 2,
+        width: 34.min(parent.width),
+        height: 7.min(parent.height),
+    };
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(vec![
+            Line::from("Actions"),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled("> ", Style::default().fg(Color::Cyan)),
+                Span::styled(
+                    "Generate UUIDv4",
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]),
+            Line::from(""),
+            Line::from("Enter: apply | Esc/q: close"),
+        ])
+        .block(Block::bordered().title(" Field actions "))
+        .wrap(Wrap { trim: true }),
+        area,
+    );
+}
+
 fn render_pending_table_edits_modal(frame: &mut Frame, form: &PendingTableEditsForm) {
     let area = centered_rect(82, 70, frame.area());
     frame.render_widget(Clear, area);
@@ -300,6 +415,7 @@ fn pending_change_line(index: usize, change: &PendingTableChange, selected: bool
     match change {
         PendingTableChange::Edit(edit) => pending_edit_line(index, edit, selected),
         PendingTableChange::Delete(delete) => pending_delete_line(index, delete, selected),
+        PendingTableChange::Insert(insert) => pending_insert_line(index, insert, selected),
     }
 }
 
@@ -350,6 +466,30 @@ fn pending_delete_line(index: usize, delete: &PendingTableDelete, selected: bool
         Span::styled(format!("{}.{}", delete.database, delete.entity), style),
         Span::styled(
             format!(" row #{}", delete.row_index + 1),
+            style.fg(Color::DarkGray),
+        ),
+    ])
+}
+
+fn pending_insert_line(index: usize, insert: &PendingTableInsert, selected: bool) -> Line<'static> {
+    let style = if selected {
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(Color::Green)
+    };
+    Line::from(vec![
+        Span::styled(
+            if selected { "> " } else { "  " },
+            Style::default().fg(Color::Cyan),
+        ),
+        Span::styled(format!("{:>2}. ", index + 1), style),
+        Span::styled("INSERT ", style.add_modifier(Modifier::BOLD)),
+        Span::styled(format!("{}.{}", insert.database, insert.entity), style),
+        Span::styled(
+            format!(" fields: {}", insert.values.len()),
             style.fg(Color::DarkGray),
         ),
     ])
