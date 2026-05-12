@@ -20,7 +20,7 @@ const DEFAULT_TIMEOUT_MS: u64 = 5_000;
 
 pub(super) type DriverFuture<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
 
-pub trait DatabaseDriver {
+pub trait DatabaseDriver: Sync {
     fn test_connection<'a>(&'a self, connection: &'a Connection) -> DriverFuture<'a>;
     fn list_databases<'a>(&'a self, connection: &'a Connection) -> MetadataFuture<'a, Vec<String>>;
     fn list_entities<'a>(
@@ -73,6 +73,18 @@ impl client::Handler for SshClient {
         _server_public_key: &russh::keys::ssh_key::PublicKey,
     ) -> Result<bool, Self::Error> {
         Ok(true)
+    }
+}
+
+struct SshTunnel {
+    ssh: Arc<Mutex<client::Handle<SshClient>>>,
+    forward_task: JoinHandle<()>,
+    error_rx: mpsc::UnboundedReceiver<String>,
+}
+
+impl Drop for SshTunnel {
+    fn drop(&mut self) {
+        self.forward_task.abort();
     }
 }
 
@@ -138,20 +150,10 @@ pub struct TableInfoItem {
 pub async fn test_connection(connection: &Connection) -> Result<(), String> {
     let timeout =
         Duration::from_millis(connection.connect_timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
-    let driver: &dyn DatabaseDriver = match connection.driver.as_deref() {
-        Some("postgres" | "postgresql") => &postgres::PostgresDriver,
-        Some("mysql" | "mariadb") => &mysql::MysqlDriver,
-        Some("sqlite") => &sqlite::SqliteDriver,
-        Some(driver) => return Err(format!("unsupported driver `{driver}`")),
-        None => return Err("driver is not set".to_string()),
-    };
-
+    let driver = driver_for_connection(connection)?;
     let future = async {
-        if connection.use_ssh {
-            test_connection_with_ssh(connection, driver).await
-        } else {
-            driver.test_connection(connection).await
-        }
+        let (tunneled, mut tunnel) = connection_for_driver(connection).await?;
+        run_with_tunnel(&mut tunnel, driver.test_connection(&tunneled)).await
     };
 
     with_timeout(timeout, future).await.map_err(short_error)
@@ -159,8 +161,8 @@ pub async fn test_connection(connection: &Connection) -> Result<(), String> {
 
 pub async fn list_databases(connection: &Connection) -> Result<Vec<String>, String> {
     let driver = driver_for_connection(connection)?;
-    driver
-        .list_databases(connection)
+    let (tunneled, mut tunnel) = connection_for_driver(connection).await?;
+    run_with_tunnel(&mut tunnel, driver.list_databases(&tunneled))
         .await
         .map_err(short_error)
         .map(sorted_unique)
@@ -171,8 +173,8 @@ pub async fn list_entities(
     database: &str,
 ) -> Result<Vec<DatabaseEntity>, String> {
     let driver = driver_for_connection(connection)?;
-    driver
-        .list_entities(connection, database)
+    let (tunneled, mut tunnel) = connection_for_driver(connection).await?;
+    run_with_tunnel(&mut tunnel, driver.list_entities(&tunneled, database))
         .await
         .map_err(short_error)
 }
@@ -183,10 +185,13 @@ pub async fn table_properties(
     entity: &DatabaseEntity,
 ) -> Result<TableProperties, String> {
     let driver = driver_for_connection(connection)?;
-    driver
-        .table_properties(connection, database, entity)
-        .await
-        .map_err(short_error)
+    let (tunneled, mut tunnel) = connection_for_driver(connection).await?;
+    run_with_tunnel(
+        &mut tunnel,
+        driver.table_properties(&tunneled, database, entity),
+    )
+    .await
+    .map_err(short_error)
 }
 
 pub async fn table_data(
@@ -200,12 +205,15 @@ pub async fn table_data(
     sort: &str,
 ) -> Result<TableData, String> {
     let driver = driver_for_connection(connection)?;
-    driver
-        .table_data(
-            connection, database, entity, columns, limit, offset, filter, sort,
-        )
-        .await
-        .map_err(short_error)
+    let (tunneled, mut tunnel) = connection_for_driver(connection).await?;
+    run_with_tunnel(
+        &mut tunnel,
+        driver.table_data(
+            &tunneled, database, entity, columns, limit, offset, filter, sort,
+        ),
+    )
+    .await
+    .map_err(short_error)
 }
 
 pub async fn table_count(
@@ -215,10 +223,13 @@ pub async fn table_count(
     filter: &str,
 ) -> Result<usize, String> {
     let driver = driver_for_connection(connection)?;
-    driver
-        .table_count(connection, database, entity, filter)
-        .await
-        .map_err(short_error)
+    let (tunneled, mut tunnel) = connection_for_driver(connection).await?;
+    run_with_tunnel(
+        &mut tunnel,
+        driver.table_count(&tunneled, database, entity, filter),
+    )
+    .await
+    .map_err(short_error)
 }
 
 pub async fn execute_queries(
@@ -227,18 +238,23 @@ pub async fn execute_queries(
     queries: &[String],
 ) -> Result<(), String> {
     let driver = driver_for_connection(connection)?;
-    driver
-        .execute_queries(connection, database, queries)
-        .await
-        .map_err(short_error)
+    let (tunneled, mut tunnel) = connection_for_driver(connection).await?;
+    run_with_tunnel(
+        &mut tunnel,
+        driver.execute_queries(&tunneled, database, queries),
+    )
+    .await
+    .map_err(short_error)
 }
 
-async fn test_connection_with_ssh(
+async fn connection_for_driver(
     connection: &Connection,
-    driver: &dyn DatabaseDriver,
-) -> Result<(), String> {
+) -> Result<(Connection, Option<SshTunnel>), String> {
+    if !connection.use_ssh {
+        return Ok((connection.clone(), None));
+    }
     if matches!(connection.driver.as_deref(), Some("sqlite")) {
-        return Err("SQLite connections cannot be tested through an SSH TCP tunnel".to_string());
+        return Err("SQLite connections cannot use an SSH TCP tunnel".to_string());
     }
 
     let ssh = Arc::new(Mutex::new(connect_ssh(connection).await?));
@@ -257,7 +273,7 @@ async fn test_connection_with_ssh(
         .local_addr()
         .map_err(|error| format!("failed to read local SSH tunnel address: {error}"))?
         .port();
-    let (forward_error_tx, mut forward_error_rx) = mpsc::unbounded_channel();
+    let (forward_error_tx, forward_error_rx) = mpsc::unbounded_channel();
     let forward_task = spawn_ssh_forwarder(
         Arc::clone(&ssh),
         listener,
@@ -271,12 +287,41 @@ async fn test_connection_with_ssh(
     tunneled.host = Some("127.0.0.1".to_string());
     tunneled.port = Some(local_port);
 
-    let result = tokio::select! {
-        result = driver.test_connection(&tunneled) => result,
-        Some(error) = forward_error_rx.recv() => Err(error),
+    Ok((
+        tunneled,
+        Some(SshTunnel {
+            ssh,
+            forward_task,
+            error_rx: forward_error_rx,
+        }),
+    ))
+}
+
+async fn run_with_tunnel<T>(
+    tunnel: &mut Option<SshTunnel>,
+    future: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let Some(tunnel) = tunnel.as_mut() else {
+        return future.await;
     };
-    forward_task.abort();
-    let _ = ssh
+
+    let result = tokio::select! {
+        result = future => {
+            if result.is_err() {
+                if let Ok(error) = tunnel.error_rx.try_recv() {
+                    Err(error)
+                } else {
+                    result
+                }
+            } else {
+                result
+            }
+        },
+        Some(error) = tunnel.error_rx.recv() => Err(error),
+    };
+
+    let _ = tunnel
+        .ssh
         .lock()
         .await
         .disconnect(Disconnect::ByApplication, "done", "")

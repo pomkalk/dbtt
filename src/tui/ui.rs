@@ -700,14 +700,23 @@ fn render_table_limit_modal(frame: &mut Frame, value: &str, cursor: usize) {
 fn render_database_visibility_modal(frame: &mut Frame, form: &DatabaseVisibilityForm) {
     let area = centered_rect(50, 58, frame.area());
     frame.render_widget(Clear, area);
+    let block = Block::bordered().title(" Visible databases ");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let [list_area, help_area] =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
 
-    let mut lines = if form.databases.is_empty() {
+    let lines = if form.databases.is_empty() {
         vec![Line::from("No databases found.")]
     } else {
-        form.databases
+        let visible_rows = list_area.height.max(1) as usize;
+        let start = modal_scroll_start(form.selected, visible_rows);
+        let end = (start + visible_rows).min(form.databases.len());
+        form.databases[start..end]
             .iter()
             .enumerate()
-            .map(|(index, database)| {
+            .map(|(offset, database)| {
+                let index = start + offset;
                 let focused = index == form.selected;
                 let style = if focused {
                     Style::default()
@@ -729,15 +738,11 @@ fn render_database_visibility_modal(frame: &mut Frame, form: &DatabaseVisibility
             .collect::<Vec<_>>()
     };
 
-    lines.push(Line::from(""));
-    lines.push(Line::from(
-        "j/k or arrows: move | Space: toggle | Enter: save | Esc/q: cancel",
-    ));
-
-    let paragraph = Paragraph::new(lines)
-        .block(Block::bordered().title(" Visible databases "))
-        .wrap(Wrap { trim: true });
-    frame.render_widget(paragraph, area);
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), list_area);
+    frame.render_widget(
+        Paragraph::new("j/k or arrows: move | Space: toggle | Enter: save | Esc/q: cancel"),
+        help_area,
+    );
 }
 
 fn render_connection_info_modal(frame: &mut Frame, connection: &Connection) {
